@@ -48,6 +48,7 @@ export const PRODUCT_GROUPS: ProductGroup[] = [
     products: [
       { id: 'farms', href: '/farms', glyph: 'leaf', titleKey: 'products.items.farms.title', descKey: 'products.items.farms.desc', status: 'live' },
       { id: 'advisory', href: '/advisory', glyph: 'amber', titleKey: 'products.items.advisory.title', descKey: 'products.items.advisory.desc', status: 'live' },
+      { id: 'agronomy', href: '/agronomy', glyph: 'leaf', titleKey: 'products.items.agronomy.title', descKey: 'products.items.agronomy.desc', status: 'live' },
       { id: 'learning', href: '/learning', glyph: 'leaf', titleKey: 'products.items.learning.title', descKey: 'products.items.learning.desc', status: 'live' },
       { id: 'knowledge', href: '/knowledge', glyph: 'leaf', titleKey: 'products.items.knowledge.title', descKey: 'products.items.knowledge.desc', status: 'live' }
     ]
@@ -136,7 +137,8 @@ export const PRIMARY_LINKS: NavLink[] = [
   { href: '/marketplace', labelKey: 'nav.marketplace' },
   { href: '/livestock', labelKey: 'nav.livestock' },
   { href: '/farms', labelKey: 'nav.farms' },
-  { href: '/advisory', labelKey: 'nav.advisory' }
+  { href: '/advisory', labelKey: 'nav.advisory' },
+  { href: '/agronomy', labelKey: 'nav.agronomy' }
 ];
 
 /** Overflow ("More") menu destinations — each is also a /products card. */
