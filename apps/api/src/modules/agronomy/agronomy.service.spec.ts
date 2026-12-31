@@ -6,8 +6,10 @@ const actor = { id: 'user-1' } as never;
 const envBackup = { ...process.env };
 
 function freshService(): AgronomyService {
-  delete process.env.AGRONOMY_WEATHER_DRIVER;
-  delete process.env.GEOID_DRIVER;
+  // Wave AG2: live Open-Meteo is the runtime default, so tests pin the
+  // deterministic stub drivers explicitly instead of relying on defaults.
+  process.env.AGRONOMY_WEATHER_DRIVER = 'stub';
+  process.env.GEOID_DRIVER = 'stub';
   return new AgronomyService(undefined);
 }
 
@@ -50,7 +52,17 @@ describe('AgronomyService (stub drivers)', () => {
     expect(res.days.length).toBeGreaterThan(0);
     expect(res.days[0].etoMm).toBeGreaterThan(0);
     expect(res.totals.netIrrigationLitres).toBeGreaterThanOrEqual(0);
-    expect(res.calibrated).toBe(false);
+    // Wave AG2: flat flag replaced by a provenance block (FAO defaults).
+    expect(res.calibration.status).toBe('uncalibrated_defaults');
+    expect(res.calibration.packVersion).toBe('ng-calibration-v1');
+    expect(res.zone).toBe('derived_savanna'); // lat 6.5 ∈ [5.5, 7.5)
+    expect(res.advice.length).toBeGreaterThan(0);
+  });
+
+  it('localizes irrigation advice', async () => {
+    const res = await freshService().getWaterNeed(actor, 6.5, 3.4, 'maize', '2026-01-01', 2, 'pcm');
+    expect(typeof res.advice).toBe('string');
+    expect(res.advice.length).toBeGreaterThan(0);
   });
 
   it('rejects an unsupported crop with the supported list', async () => {
@@ -62,22 +74,37 @@ describe('AgronomyService (stub drivers)', () => {
     ).rejects.toThrow(/maize/);
   });
 
-  it('assesses pest risk with stage + severity and honest calibration flag', async () => {
+  it('assesses pest risk with stage + severity and honest provenance block', async () => {
     const res = await freshService().getPestRisk(actor, 6.5, 3.4, 'fall-armyworm');
     expect(res.pestId).toBe('fall-armyworm');
     expect(res.accumulatedDd).toBeGreaterThan(0);
     expect(['low', 'moderate', 'high']).toContain(res.severity);
-    expect(res.calibrated).toBe(false);
+    expect(res.severityAdvice.length).toBeGreaterThan(0);
+    expect(res.calibration.status).toBe('literature_informed');
+    expect(res.calibration.provenance.reviewStatus).toBe('pending_agronomist_review');
+  });
+
+  it('assesses wave-AG2 catalogue pests (maruca pod borer)', async () => {
+    const res = await freshService().getPestRisk(actor, 6.5, 3.4, 'maruca-pod-borer');
+    expect(res.pestName).toContain('Maruca vitrata');
+    expect(res.calibration.status).toBe('literature_informed');
   });
 
   it('rejects an unknown pest with the catalogue hint', async () => {
     await expect(freshService().getPestRisk(actor, 6.5, 3.4, 'locust')).rejects.toThrow(/catalogue/);
   });
 
-  it('exposes the pest catalogue', () => {
+  it('exposes the pest catalogue with per-entry provenance', () => {
     const catalogue = freshService().getPestCatalogue(actor);
-    expect(catalogue.length).toBeGreaterThanOrEqual(4);
-    expect(catalogue.every((p) => p.calibrated === false)).toBe(true);
+    expect(catalogue.length).toBe(7); // AG1 four + AG2 three
+    expect(catalogue.every((p) => p.calibration.status === 'literature_informed')).toBe(true);
+  });
+
+  it('reports the agro-ecological zone for a latitude', () => {
+    const report = freshService().getZoneReport(actor, 11.0);
+    expect(report.zone).toBe('sudan');
+    expect(report.seasonWindows.monoModal).toBe(true);
+    expect(report.calibration.packVersion).toBe('ng-calibration-v1');
   });
 
   it('registers a deterministic stub GeoID from raw WKT', async () => {
