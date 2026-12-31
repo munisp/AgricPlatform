@@ -123,7 +123,6 @@ export function AgronomyScreen({ locationService }: { locationService?: Location
     } finally {
       setLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, locationService]);
 
   useEffect(() => {
