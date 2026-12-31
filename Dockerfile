@@ -23,6 +23,8 @@ RUN npm run build
 # preview builders.
 FROM build AS prune
 RUN npm prune --omit=dev
+# Strip inert bundled yarn.lock files (see infra/docker/api.Dockerfile).
+RUN find /app/node_modules -name yarn.lock -delete
 
 FROM node:20-alpine AS runtime
 WORKDIR /app
