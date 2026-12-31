@@ -67,6 +67,7 @@ import { FraudModule } from './modules/fraud/fraud.module.js';
 import { GeoModule } from './modules/geo/geo.module.js';
 // Wave ML (additive): geo-intel flood-risk (optional flood-ml sidecar).
 import { GeoIntelModule } from './modules/geo-intel/geo-intel.module.js';
+import { AgronomyModule } from './modules/agronomy/agronomy.module.js';
 import { VoiceModule } from './modules/voice/voice.module.js';
 import { VoiceTellerModule } from './modules/voice/voice-teller.module.js';
 // Wave CREDIT (additive): microfinance suite (loans, scoring, VSLA, savings).
@@ -183,6 +184,8 @@ import { OfftakeModule } from './modules/marketplace/offtake.module.js';
     GeoModule,
     // Wave ML geo-intel flood-risk — appended to minimise merge conflicts.
     GeoIntelModule,
+    // Wave AG1 agronomy layer (OpenAgri capabilities, native re-implementation) — appended to minimise merge conflicts.
+    AgronomyModule,
     // Wave CREDIT microfinance suite — appended to minimise merge conflicts.
     CreditModule,
     // Wave FABRIC workflow registrations (loan disbursement port proof) — appended to minimise merge conflicts.
