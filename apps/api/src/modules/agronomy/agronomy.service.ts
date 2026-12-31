@@ -32,7 +32,8 @@ import {
   kcAtGrowthStage,
   mmToLitres,
   netIrrigationMm,
-  CROP_COEFFICIENTS
+  CROP_COEFFICIENTS,
+  type CropCoefficient
 } from './irrigation/eto.js';
 import {
   accumulateGdd,
@@ -41,7 +42,8 @@ import {
   pestSeverity,
   pestModel,
   PEST_CATALOGUE,
-  type DailyTemp
+  type DailyTemp,
+  type PestModel
 } from './pest/gdd.js';
 import {
   createGeoIdDriver,
@@ -50,6 +52,23 @@ import {
   type GeoIdRegistration
 } from './geoid/geoid.drivers.js';
 import { toOcsmDocument, type JsonLdDocument } from './ocsm/ocsm.serializer.js';
+import {
+  calibrationBlock,
+  KC_PROVENANCE,
+  NIGERIAN_PEST_EXTENSIONS,
+  pestProvenance,
+  stageDaysForZone,
+  zoneReport,
+  type CalibrationBlock,
+  type ZoneReport
+} from './calibration/nigeria.js';
+import { zoneForLatitude, type AgroZone } from './calibration/zones.js';
+import {
+  agronomyMessage,
+  resolveAgronomyLocale,
+  AGRONOMY_TRANSLATION_REVIEW,
+  type AgronomyMessageLocale
+} from './i18n.js';
 
 function requireUser(actor: User | null): User {
   if (!actor) {
@@ -72,14 +91,24 @@ function asUnavailable(error: unknown, what: string): never {
   throw error;
 }
 
+/** AG1 catalogue plus the wave-AG2 Nigerian extensions. */
+const ALL_PESTS: readonly PestModel[] = [...PEST_CATALOGUE, ...NIGERIAN_PEST_EXTENSIONS];
+
+function allPestModel(id: string): PestModel | undefined {
+  return ALL_PESTS.find((p) => p.id === id) ?? pestModel(id);
+}
+
 export interface ThiAlert {
   date: string;
   thi: number;
   severity: ThiSeverity;
+  /** Localized farmer advice for the severity (wave AG2). */
+  advice: string;
 }
 
 export interface WaterNeedResult {
   crop: string;
+  zone: AgroZone;
   daysSincePlanting: number;
   kc: number;
   basis: 'live' | 'stub';
@@ -94,14 +123,19 @@ export interface WaterNeedResult {
     netIrrigationLitresPerHectare: number;
   }[];
   totals: { etcMm: number; netIrrigationMm: number; netIrrigationLitres: number };
-  calibrated: false;
+  /** Localized one-line irrigation advice (wave AG2). */
+  advice: string;
+  /** Provenance block — replaces the wave-AG1 flat `calibrated: false`. */
+  calibration: CalibrationBlock;
 }
 
 /**
- * Agronomy service (wave AG1): the OpenAgri agronomy layer re-implemented
- * natively in this stack — weather/THI/spray/UAV, FAO-56 irrigation water
- * need, GDD pest models, OCSM-compatible JSON-LD projection, and the
- * AgStack GeoID registry client. All provider access goes through driver
+ * Agronomy service (waves AG1+AG2): the OpenAgri agronomy layer
+ * re-implemented natively in this stack — weather/THI/spray/UAV, FAO-56
+ * irrigation water need, GDD pest models, OCSM-compatible JSON-LD
+ * projection, and the AgStack GeoID registry client. AG2 adds the
+ * Nigerian calibration layer (zones, provenance, extended pest catalogue)
+ * and localized advisory strings. All provider access goes through driver
  * ports with fail-closed semantics (see weather.drivers / geoid.drivers).
  */
 @Injectable()
@@ -133,6 +167,10 @@ export class AgronomyService {
     }
   }
 
+  private locale(raw?: string): AgronomyMessageLocale {
+    return resolveAgronomyLocale(raw);
+  }
+
   async getForecast(actor: User | null, lat: number, long: number, days?: number) {
     requireUser(actor);
     const fc = await this.forecast(lat, long, days ?? 5);
@@ -149,40 +187,79 @@ export class AgronomyService {
     };
   }
 
-  async getThiAlerts(actor: User | null, lat: number, long: number) {
+  async getThiAlerts(actor: User | null, lat: number, long: number, localeRaw?: string) {
     requireUser(actor);
+    const locale = this.locale(localeRaw);
     const fc = await this.forecast(lat, long, 5);
     const alerts: ThiAlert[] = fc.days.map((d) => {
       // Worst-case daily THI uses the hot/dry extreme of the day.
       const thi = temperatureHumidityIndex(d.tempMaxC, d.rhMeanPercent);
-      return { date: d.date, thi: Math.round(thi * 10) / 10, severity: thiSeverity(thi) };
+      const severity = thiSeverity(thi);
+      return {
+        date: d.date,
+        thi: Math.round(thi * 10) / 10,
+        severity,
+        advice: agronomyMessage(locale, `thi.${severity}` as const)
+      };
     });
     return {
       basis: fc.basis,
       source: fc.source,
+      locale,
+      translationReview: locale === 'en' ? undefined : AGRONOMY_TRANSLATION_REVIEW,
       thresholds: { minor: 72, moderate: 79, severe: 84, critical: 89 },
       alerts
     };
   }
 
-  async getSprayWindows(actor: User | null, lat: number, long: number): Promise<{
+  async getSprayWindows(
+    actor: User | null,
+    lat: number,
+    long: number,
+    localeRaw?: string
+  ): Promise<{
     basis: 'live' | 'stub';
     source: string;
-    days: SprayWindowDay[];
+    locale: AgronomyMessageLocale;
+    days: (SprayWindowDay & { advice: string })[];
   }> {
     requireUser(actor);
+    const locale = this.locale(localeRaw);
     const fc = await this.forecast(lat, long, 5);
-    return { basis: fc.basis, source: fc.source, days: sprayWindows(fc.hours) };
+    return {
+      basis: fc.basis,
+      source: fc.source,
+      locale,
+      days: sprayWindows(fc.hours).map((d) => ({
+        ...d,
+        advice: agronomyMessage(locale, `spray.${d.verdict}` as const)
+      }))
+    };
   }
 
-  async getUavConditions(actor: User | null, lat: number, long: number): Promise<{
+  async getUavConditions(
+    actor: User | null,
+    lat: number,
+    long: number,
+    localeRaw?: string
+  ): Promise<{
     basis: 'live' | 'stub';
     source: string;
-    days: UavDay[];
+    locale: AgronomyMessageLocale;
+    days: (UavDay & { advice: string })[];
   }> {
     requireUser(actor);
+    const locale = this.locale(localeRaw);
     const fc = await this.forecast(lat, long, 5);
-    return { basis: fc.basis, source: fc.source, days: uavConditions(fc.hours) };
+    return {
+      basis: fc.basis,
+      source: fc.source,
+      locale,
+      days: uavConditions(fc.hours).map((d) => ({
+        ...d,
+        advice: agronomyMessage(locale, `uav.${d.verdict}` as const)
+      }))
+    };
   }
 
   async getWaterNeed(
@@ -191,11 +268,13 @@ export class AgronomyService {
     long: number,
     crop: string,
     plantedAt: string,
-    areaHectares = 1
+    areaHectares = 1,
+    localeRaw?: string
   ): Promise<WaterNeedResult> {
     requireUser(actor);
-    const cc = cropCoefficient(crop);
-    if (!cc) {
+    const locale = this.locale(localeRaw);
+    const base = cropCoefficient(crop);
+    if (!base) {
       throw new BadRequestException(
         `unsupported crop '${crop}' — supported: ${CROP_COEFFICIENTS.map((c) => c.crop).join(', ')}`
       );
@@ -204,6 +283,10 @@ export class AgronomyService {
     if (!Number.isFinite(plantedMs)) {
       throw new BadRequestException('plantedAt must be an ISO date');
     }
+    // Wave AG2: zone-adjusted stage lengths (short-season cereals in the
+    // far north run ~10% shorter); zone derived from latitude.
+    const zone = zoneForLatitude(lat);
+    const cc: CropCoefficient = { ...base, stageDays: stageDaysForZone(base.crop, zone, base.stageDays) };
     const fc = await this.forecast(lat, long, 7);
     const daysSincePlanting = Math.max(
       0,
@@ -236,8 +319,10 @@ export class AgronomyService {
     });
     const totalEtc = days.reduce((s, d) => s + d.etcMm, 0);
     const totalNet = days.reduce((s, d) => s + d.netIrrigationMm, 0);
+    const totalLitres = Math.round(mmToLitres(totalNet, areaHectares));
     return {
       crop: cc.crop,
+      zone,
       daysSincePlanting,
       kc: round2(kcAtGrowthStage(cc, daysSincePlanting)),
       basis: fc.basis,
@@ -246,18 +331,23 @@ export class AgronomyService {
       totals: {
         etcMm: round2(totalEtc),
         netIrrigationMm: round2(totalNet),
-        netIrrigationLitres: Math.round(mmToLitres(totalNet, areaHectares))
+        netIrrigationLitres: totalLitres
       },
-      calibrated: false
+      advice:
+        totalNet > 0
+          ? agronomyMessage(locale, 'irrigation.needed', { litres: totalLitres })
+          : agronomyMessage(locale, 'irrigation.notNeeded'),
+      calibration: calibrationBlock(KC_PROVENANCE)
     };
   }
 
-  async getPestRisk(actor: User | null, lat: number, long: number, pestId: string) {
+  async getPestRisk(actor: User | null, lat: number, long: number, pestId: string, localeRaw?: string) {
     requireUser(actor);
-    const model = pestModel(pestId);
+    const locale = this.locale(localeRaw);
+    const model = allPestModel(pestId);
     if (!model) {
       throw new BadRequestException(
-        `unknown pest '${pestId}' — catalogue: ${PEST_CATALOGUE.map((p) => p.id).join(', ')}`
+        `unknown pest '${pestId}' — catalogue: ${ALL_PESTS.map((p) => p.id).join(', ')}`
       );
     }
     const fc = await this.forecast(lat, long, 7);
@@ -270,6 +360,7 @@ export class AgronomyService {
     const stage = currentStage(model, accumulated);
     const next = nextStage(model, accumulated);
     const meanDailyDd = temps.length > 0 ? accumulated / temps.length : 0;
+    const severity = pestSeverity(model, accumulated);
     return {
       pestId: model.id,
       pestName: model.name,
@@ -285,24 +376,32 @@ export class AgronomyService {
             etaDays: meanDailyDd > 0 ? Math.ceil((next.cumulativeDd - accumulated) / meanDailyDd) : undefined
           }
         : undefined,
-      severity: pestSeverity(model, accumulated),
+      severity,
+      severityAdvice: agronomyMessage(locale, `pest.${severity}` as const),
       riskNote: model.riskNote,
       basis: fc.basis,
       source: fc.source,
-      calibrated: false as const
+      locale,
+      calibration: calibrationBlock(pestProvenance(model.id))
     };
   }
 
   getPestCatalogue(actor: User | null) {
     requireUser(actor);
-    return PEST_CATALOGUE.map((p) => ({
+    return ALL_PESTS.map((p) => ({
       id: p.id,
       name: p.name,
       baseTempC: p.baseTempC,
       crops: p.crops,
       stages: p.stages,
-      calibrated: false as const
+      calibration: calibrationBlock(pestProvenance(p.id))
     }));
+  }
+
+  /** Wave AG2: zone classification + season windows for a latitude. */
+  getZoneReport(actor: User | null, lat: number): ZoneReport {
+    requireUser(actor);
+    return zoneReport(lat);
   }
 
   async getOcsmPlot(actor: User | null, plotId: string): Promise<JsonLdDocument> {
