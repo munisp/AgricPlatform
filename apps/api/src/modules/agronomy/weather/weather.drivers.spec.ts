@@ -57,7 +57,8 @@ describe('OpenMeteoWeatherDriver', () => {
             precipitation_sum: [0.4],
             wind_speed_10m_max: [14.3],
             wind_gusts_10m_max: [22.9],
-            shortwave_radiation_sum: [19.8]
+            shortwave_radiation_sum: [19.8],
+            et0_fao_evapotranspiration: [5.4]
           }
         })
       }))
@@ -67,7 +68,30 @@ describe('OpenMeteoWeatherDriver', () => {
     expect(fc.source).toBe('open-meteo');
     expect(fc.elevationM).toBe(41);
     expect(fc.days[0]).toMatchObject({ tempMaxC: 33.1, shortwaveMjM2Day: 19.8 });
+    // Wave AG3: the provider's FAO-56 ETo rides along (OpenAgri parity).
+    expect(fc.days[0].etoMm).toBe(5.4);
     expect(fc.hours[0]).toMatchObject({ tempC: 27.5, gustKmh: 12.4 });
+  });
+
+  it('leaves etoMm undefined when the provider omits it (PM fallback)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+          latitude: 6.52,
+          longitude: 3.37,
+          elevation: 41,
+          timezone: 'Africa/Lagos',
+          hourly: { time: ['2026-01-10T00:00'], temperature_2m: [27.5] },
+          daily: { time: ['2026-01-10'], temperature_2m_max: [33.1], temperature_2m_min: [24.2] }
+        })
+      }))
+    );
+    const fc = await new OpenMeteoWeatherDriver(OPENMETEO_DEFAULT_BASE_URL).forecast(6.52, 3.37, 1);
+    expect(fc.days[0].etoMm).toBeUndefined();
   });
 
   it('does not retry 4xx contract violations', async () => {
