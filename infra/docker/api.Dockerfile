@@ -35,6 +35,10 @@ COPY apps/api ./apps/api
 RUN npm run build --workspace=packages/shared --if-present \
     && npm run build --workspace=apps/api \
     && npm prune --omit=dev
+# Strip yarn.lock files bundled inside published packages: they record each
+# package author's years-old dev environment, are never read at runtime, and
+# only generate false-positive findings in the Trivy image gate.
+RUN find /app/node_modules -name yarn.lock -delete
 
 # ---- runtime: production deps only, non-root ----
 FROM node:26-alpine AS runtime

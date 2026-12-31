@@ -44,6 +44,9 @@ ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL \
     NEXT_TELEMETRY_DISABLED=1
 RUN npm run build --workspace=packages/shared --if-present \
     && npm run build --workspace=apps/web
+# Strip inert bundled yarn.lock files (see api.Dockerfile) from both the
+# workspace tree and the standalone bundle's embedded node_modules.
+RUN find /app/node_modules /app/apps/web/.next/standalone -name yarn.lock -delete
 
 # ---- runtime: minimal standalone server, non-root ----
 FROM node:26-alpine AS runtime
