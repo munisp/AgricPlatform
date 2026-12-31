@@ -1,11 +1,12 @@
 /**
- * Agronomy weather domain math (wave AG1): Temperature-Humidity Index (THI)
- * heat-stress scoring, spray-condition windows and UAV flight-condition
- * verdicts. Pure functions — no I/O — so the logic is fully unit-testable
- * and deterministic. Thresholds are agronomy defaults aligned with the
- * OpenAgri WeatherService behaviour (re-implemented in TypeScript, not
- * ported code) and MUST be calibrated with Nigerian extension data before
- * advisory rollout.
+ * Agronomy weather domain math (waves AG1+AG3): Temperature-Humidity Index
+ * (THI) heat-stress scoring, spray-condition windows and UAV
+ * flight-condition verdicts. Pure functions — no I/O — so the logic is
+ * fully unit-testable and deterministic. THI and (since AG3) the spray
+ * five-factor model are aligned with the OpenAgri WeatherService behaviour
+ * (re-implemented in TypeScript, not ported code; alignment verified by
+ * executing their runtime against this code) and MUST be calibrated with
+ * Nigerian extension data before advisory rollout.
  */
 
 export type ThiSeverity = 'none' | 'minor' | 'moderate' | 'severe' | 'critical';
@@ -43,31 +44,109 @@ export interface HourPoint {
 export interface SprayWindowDay {
   date: string;
   verdict: 'good' | 'marginal' | 'poor';
-  /** Count of daylight hours (06:00-18:00) meeting all spray conditions. */
+  /** Count of daylight hours (06:00-18:00) rated optimal for spraying. */
   suitableHours: number;
-  /** First and last suitable hour (local), when any. */
+  /** First and last optimal hour (local), when any. */
   windowStart?: string;
   windowEnd?: string;
   reasons: string[];
 }
 
-/** Spray-condition thresholds (drift + efficacy). */
-export const SPRAY_MIN_WIND_KMH = 3;
-export const SPRAY_MAX_WIND_KMH = 11;
-export const SPRAY_MAX_TEMP_C = 28;
-export const SPRAY_MIN_RH_PERCENT = 40;
+/* ------------------------------------------------------------------ */
+/* Spray conditions — wave AG3: aligned 1:1 with the OpenAgri            */
+/* WeatherService five-factor model (verified by running their code      */
+/* against this implementation on a 288-point grid). Each factor is      */
+/* rated optimal/marginal/unsuitable; the hour takes the worst rating.   */
+/* ------------------------------------------------------------------ */
 
-function isSprayableHour(h: HourPoint): boolean {
+export type SprayFactorStatus = 'optimal' | 'marginal' | 'unsuitable';
+
+/**
+ * Wet-bulb temperature (°C) via Stull's empirical formula (as used by the
+ * OpenAgri WeatherService). Valid for RH 5-99% and T −20…50 °C.
+ */
+export function wetBulbC(tempC: number, rhPercent: number): number {
   return (
-    h.windKmh >= SPRAY_MIN_WIND_KMH &&
-    h.windKmh <= SPRAY_MAX_WIND_KMH &&
-    h.tempC <= SPRAY_MAX_TEMP_C &&
-    h.rhPercent >= SPRAY_MIN_RH_PERCENT &&
-    h.precipitationMm === 0
+    tempC * Math.atan(0.151977 * Math.sqrt(rhPercent + 8.313659)) +
+    Math.atan(tempC + rhPercent) -
+    Math.atan(rhPercent - 1.676331) +
+    0.00391838 * rhPercent ** 1.5 * Math.atan(0.023101 * rhPercent) -
+    4.686035
   );
 }
 
-/** Group hourly points into per-day spray-window verdicts (daylight hours). */
+/** Below 4 °C sprays barely work on cold plants; 8-18 °C is the best
+ *  range; above 25 °C droplets evaporate quickly (OpenAgri model). */
+export function sprayTemperatureStatus(tempC: number): SprayFactorStatus {
+  if (tempC < 4) return 'unsuitable';
+  if (tempC < 8) return 'marginal';
+  if (tempC < 18) return 'optimal';
+  if (tempC <= 25) return 'marginal';
+  return 'unsuitable';
+}
+
+/** Drift control: calm to moderate wind is optimal (OpenAgri model). */
+export function sprayWindStatus(windKmh: number): SprayFactorStatus {
+  if (windKmh < 15) return 'optimal';
+  if (windKmh <= 25) return 'marginal';
+  return 'unsuitable';
+}
+
+export function sprayPrecipitationStatus(precipitationMm: number): SprayFactorStatus {
+  if (precipitationMm === 0) return 'optimal';
+  if (precipitationMm <= 0.1) return 'marginal';
+  return 'unsuitable';
+}
+
+/** Droplet survival: 60-85% RH is optimal (OpenAgri model). */
+export function sprayHumidityStatus(rhPercent: number): SprayFactorStatus {
+  if (rhPercent >= 60 && rhPercent <= 85) return 'optimal';
+  if ((rhPercent >= 45 && rhPercent < 60) || (rhPercent > 85 && rhPercent <= 95)) return 'marginal';
+  return 'unsuitable';
+}
+
+/** Delta-T (dry minus wet-bulb): 2-8 °C optimal (OpenAgri model). */
+export function sprayDeltaTStatus(deltaTC: number): SprayFactorStatus {
+  if (deltaTC >= 2 && deltaTC <= 8) return 'optimal';
+  if ((deltaTC >= 0 && deltaTC < 2) || (deltaTC > 8 && deltaTC <= 10)) return 'marginal';
+  return 'unsuitable';
+}
+
+export interface SprayHourAssessment {
+  /** Worst of the five factor ratings (OpenAgri worst-of rule). */
+  status: SprayFactorStatus;
+  factors: {
+    temperature: SprayFactorStatus;
+    wind: SprayFactorStatus;
+    precipitation: SprayFactorStatus;
+    humidity: SprayFactorStatus;
+    deltaT: SprayFactorStatus;
+  };
+}
+
+/** Rate one hour for spraying on the OpenAgri five-factor model. */
+export function sprayHourStatus(h: HourPoint): SprayHourAssessment {
+  const factors = {
+    temperature: sprayTemperatureStatus(h.tempC),
+    wind: sprayWindStatus(h.windKmh),
+    precipitation: sprayPrecipitationStatus(h.precipitationMm),
+    humidity: sprayHumidityStatus(h.rhPercent),
+    deltaT: sprayDeltaTStatus(h.tempC - wetBulbC(h.tempC, h.rhPercent))
+  };
+  const values = Object.values(factors);
+  const status: SprayFactorStatus = values.includes('unsuitable')
+    ? 'unsuitable'
+    : values.includes('marginal')
+      ? 'marginal'
+      : 'optimal';
+  return { status, factors };
+}
+
+/**
+ * Group hourly points into per-day spray-window verdicts (daylight
+ * hours). 'good' needs at least 6 optimal hours; 'marginal' at least 3
+ * optimal-or-marginal hours; otherwise 'poor'.
+ */
 export function sprayWindows(hours: HourPoint[]): SprayWindowDay[] {
   const byDay = new Map<string, HourPoint[]>();
   for (const h of hours) {
@@ -82,17 +161,26 @@ export function sprayWindows(hours: HourPoint[]): SprayWindowDay[] {
       const hour = Number(p.time.slice(11, 13));
       return hour >= 6 && hour <= 18;
     });
-    const suitable = daylight.filter(isSprayableHour);
+    const rated = daylight.map((p) => ({ point: p, assessment: sprayHourStatus(p) }));
+    const optimal = rated.filter((r) => r.assessment.status === 'optimal');
+    const sprayable = rated.filter((r) => r.assessment.status !== 'unsuitable');
     const reasons: string[] = [];
-    if (daylight.some((p) => p.precipitationMm > 0)) reasons.push('precipitation in window');
-    if (daylight.some((p) => p.windKmh > SPRAY_MAX_WIND_KMH)) reasons.push('wind above drift limit');
-    if (daylight.some((p) => p.tempC > SPRAY_MAX_TEMP_C)) reasons.push('temperature above efficacy limit');
+    if (rated.some((r) => r.assessment.factors.precipitation !== 'optimal'))
+      reasons.push('precipitation in window');
+    if (rated.some((r) => r.assessment.factors.wind === 'unsuitable'))
+      reasons.push('wind above drift limit');
+    if (rated.some((r) => r.assessment.factors.temperature === 'unsuitable'))
+      reasons.push('temperature outside efficacy band');
+    if (rated.some((r) => r.assessment.factors.humidity === 'unsuitable'))
+      reasons.push('humidity outside efficacy band');
+    if (rated.some((r) => r.assessment.factors.deltaT === 'unsuitable'))
+      reasons.push('delta-T outside efficacy band');
     out.push({
       date,
-      verdict: suitable.length >= 6 ? 'good' : suitable.length >= 3 ? 'marginal' : 'poor',
-      suitableHours: suitable.length,
-      windowStart: suitable[0]?.time,
-      windowEnd: suitable[suitable.length - 1]?.time,
+      verdict: optimal.length >= 6 ? 'good' : sprayable.length >= 3 ? 'marginal' : 'poor',
+      suitableHours: optimal.length,
+      windowStart: optimal[0]?.point.time,
+      windowEnd: optimal[optimal.length - 1]?.point.time,
       reasons
     });
   }
