@@ -1,14 +1,15 @@
 /**
- * Agronomy weather drivers (wave AG1): forecast provider port following the
- * flood-risk driver doctrine. The default `stub` driver returns a
- * deterministic, clearly-labelled simulated fixture so CI and local dev are
- * reproducible. Setting AGRONOMY_WEATHER_DRIVER=open-meteo switches to the
+ * Agronomy weather drivers (waves AG1+AG2): forecast provider port
+ * following the flood-risk driver doctrine. The default driver is the
  * live Open-Meteo forecast API (keyless, free for non-commercial use —
- * operators must review licence terms for commercial deployment). The
- * factory fails closed with ProviderConfigError when open-meteo is selected
- * but the base URL is explicitly blanked; on provider outages the error
- * propagates to a 503 — the stub is NEVER silently substituted when live
- * data was configured.
+ * operators must review licence terms for commercial deployment); wave
+ * AG2 promoted live data to the default so deployments serve real
+ * forecasts with zero configuration. Setting AGRONOMY_WEATHER_DRIVER=stub
+ * explicitly selects the deterministic, clearly-labelled simulated
+ * fixture (used by unit tests and offline dev). The factory fails closed
+ * with ProviderConfigError when the base URL is explicitly blanked; on
+ * provider outages the error propagates to a 503 — the stub is NEVER
+ * silently substituted when live data was configured.
  *
  * Retry semantics mirror flood-risk.drivers.ts: bounded retries with
  * exponential backoff on 5xx/network/timeout (never on 4xx), a call-time
@@ -295,7 +296,9 @@ export class OpenMeteoWeatherDriver implements WeatherDriver {
  * call is an operator error, not a reason to serve the fixture.
  */
 export function createWeatherDriver(env: NodeJS.ProcessEnv = process.env): WeatherDriver {
-  const flag = env.AGRONOMY_WEATHER_DRIVER ?? 'stub';
+  // Wave AG2: live Open-Meteo is the default; 'stub' is the explicit
+  // opt-in for tests/offline dev. Fail closed on unknown values.
+  const flag = env.AGRONOMY_WEATHER_DRIVER ?? 'open-meteo';
   if (flag === 'stub') return new StubWeatherDriver();
   if (flag === 'open-meteo') {
     const raw = env.AGRONOMY_OPENMETEO_BASE_URL;
