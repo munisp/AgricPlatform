@@ -14,7 +14,7 @@
 # ---- deps: install workspace dependencies with a reproducible lockfile ----
 FROM node:26-alpine AS deps
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 COPY apps/web/package.json apps/web/package.json
 COPY packages/shared/package.json packages/shared/package.json
 # Pin npm 11: node:20-alpine ships npm 10, whose "Exit handler never called"
