@@ -79,7 +79,10 @@ export function contractCases(
         durationMinutes: 45,
         language: 'en',
         enrolmentCount: 0,
-        offlineAvailable: false
+        offlineAvailable: false,
+        // learning.courses.published is NOT NULL DEFAULT false, so pg
+        // cannot round-trip an absent key — both backends must see it.
+        published: false
       }),
       secondary: (): Course => ({
         id: 'contract-course-2',
@@ -89,7 +92,8 @@ export function contractCases(
         durationMinutes: 90,
         language: 'yo',
         enrolmentCount: 0,
-        offlineAvailable: true
+        offlineAvailable: true,
+        published: true
       }),
       matchCriteria: { category: 'agronomy' } satisfies CourseCriteria,
       patch: { enrolmentCount: 7 },
