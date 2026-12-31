@@ -413,6 +413,8 @@ export interface AgronomyWaterNeed {
   crop: string;
   zone: string;
   basis: 'live' | 'stub';
+  /** ETo provenance (wave AG3): provider et0 vs local PM fallback. */
+  etoSource?: 'open-meteo' | 'fao56-pm' | 'mixed';
   advice: string;
   totals: { etcMm: number; netIrrigationMm: number; netIrrigationLitres: number };
   days: { date: string; etoMm: number; rainMm: number; netIrrigationMm: number }[];
