@@ -123,6 +123,13 @@ export interface WaterNeedResult {
     netIrrigationLitresPerHectare: number;
   }[];
   totals: { etcMm: number; netIrrigationMm: number; netIrrigationLitres: number };
+  /**
+   * ETo provenance (wave AG3, OpenAgri runtime-conformance fix): the live
+   * driver supplies Open-Meteo's et0_fao_evapotranspiration — the same
+   * variable OpenAgri IrrigationManagement serves; the stub driver falls
+   * back to the locally-computed FAO-56 Penman-Monteith.
+   */
+  etoSource: 'open-meteo' | 'fao56-pm' | 'mixed';
   /** Localized one-line irrigation advice (wave AG2). */
   advice: string;
   /** Provenance block — replaces the wave-AG1 flat `calibrated: false`. */
@@ -293,17 +300,22 @@ export class AgronomyService {
       Math.floor((Date.parse(fc.days[0]?.date ?? plantedAt) - plantedMs) / 86_400_000)
     );
     const days = fc.days.map((d, i) => {
-      const julian = julianDay(d.date);
-      const eto = dailyEto({
-        latitudeDeg: fc.latitude,
-        julianDay: julian,
-        elevationM: fc.elevationM,
-        tempMaxC: d.tempMaxC,
-        tempMinC: d.tempMinC,
-        rhMeanPercent: d.rhMeanPercent,
-        wind10mMs: d.windMaxKmh / 3.6,
-        shortwaveMjM2Day: d.shortwaveMjM2Day
-      });
+      // Wave AG3: prefer the provider's FAO-56 ETo (OpenAgri parity —
+      // running both stacks side-by-side showed a systematic +0.5 mm/day
+      // bias in the locally-computed PM against Open-Meteo's et0); the
+      // local PM remains the fallback for drivers that don't supply it.
+      const eto =
+        d.etoMm ??
+        dailyEto({
+          latitudeDeg: fc.latitude,
+          julianDay: julianDay(d.date),
+          elevationM: fc.elevationM,
+          tempMaxC: d.tempMaxC,
+          tempMinC: d.tempMinC,
+          rhMeanPercent: d.rhMeanPercent,
+          wind10mMs: d.windMaxKmh / 3.6,
+          shortwaveMjM2Day: d.shortwaveMjM2Day
+        });
       const kc = kcAtGrowthStage(cc, daysSincePlanting + i);
       const etc = eto * kc;
       const net = netIrrigationMm(etc, d.precipitationMm);
@@ -320,6 +332,9 @@ export class AgronomyService {
     const totalEtc = days.reduce((s, d) => s + d.etcMm, 0);
     const totalNet = days.reduce((s, d) => s + d.netIrrigationMm, 0);
     const totalLitres = Math.round(mmToLitres(totalNet, areaHectares));
+    const providerDays = fc.days.filter((d) => d.etoMm !== undefined).length;
+    const etoSource: WaterNeedResult['etoSource'] =
+      providerDays === fc.days.length ? 'open-meteo' : providerDays === 0 ? 'fao56-pm' : 'mixed';
     return {
       crop: cc.crop,
       zone,
@@ -333,6 +348,7 @@ export class AgronomyService {
         netIrrigationMm: round2(totalNet),
         netIrrigationLitres: totalLitres
       },
+      etoSource,
       advice:
         totalNet > 0
           ? agronomyMessage(locale, 'irrigation.needed', { litres: totalLitres })
