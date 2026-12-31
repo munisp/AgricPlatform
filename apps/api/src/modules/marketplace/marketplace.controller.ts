@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Optional,
   Param,
   Patch,
   Post,
@@ -26,6 +27,8 @@ import { Authenticated, Public } from '../../common/auth/roles.decorator.js';
 import { RolesGuard } from '../../common/auth/roles.guard.js';
 import { ListQueryDto } from '../../common/pagination.js';
 import { AuditService } from '../../core/audit.service.js';
+import { EscrowService } from './escrow.service.js';
+import { LogisticsService } from './logistics.service.js';
 import {
   MarketplaceService,
   type CreateListingInput,
@@ -209,7 +212,9 @@ class ReviewDto {
 export class MarketplaceController {
   constructor(
     private readonly marketplace: MarketplaceService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    @Optional() private readonly escrow?: EscrowService,
+    @Optional() private readonly logistics?: LogisticsService
   ) {}
 
   @Get('listings')
@@ -290,6 +295,32 @@ export class MarketplaceController {
     const order = await this.marketplace.getOrder(id);
     assertPartyOrAdmin(actor, [order.buyerId, order.sellerId]);
     return { data: order };
+  }
+
+  @Get('orders/:id/escrow')
+  @UseGuards(RolesGuard)
+  @Authenticated()
+  @ApiOperation({
+    summary: 'Escrow record for an order (order parties or admin); data is null until a hold exists'
+  })
+  async getOrderEscrow(@Param('id') id: string, @CurrentUser() actor: User | null) {
+    const order = await this.marketplace.getOrder(id);
+    assertPartyOrAdmin(actor, [order.buyerId, order.sellerId]);
+    const escrow = this.escrow ? await this.escrow.escrowForOrder(id) : undefined;
+    return { data: escrow ?? null };
+  }
+
+  @Get('orders/:id/shipment')
+  @UseGuards(RolesGuard)
+  @Authenticated()
+  @ApiOperation({
+    summary: 'Shipment for an order (order parties or admin); data is null until logistics are scheduled'
+  })
+  async getOrderShipment(@Param('id') id: string, @CurrentUser() actor: User | null) {
+    const order = await this.marketplace.getOrder(id);
+    assertPartyOrAdmin(actor, [order.buyerId, order.sellerId]);
+    const shipment = this.logistics ? await this.logistics.shipmentForOrder(id) : undefined;
+    return { data: shipment ?? null };
   }
 
   @Patch('orders/:id/status')

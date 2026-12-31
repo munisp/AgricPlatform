@@ -16,6 +16,7 @@ import { FinanceModule } from '../finance/finance.module.js';
 import { GeoModule } from '../geo/geo.module.js';
 import { SyncModule } from '../sync/sync.module.js';
 import { CommerceController } from './commerce.controller.js';
+import { CommerceService } from './commerce.service.js';
 import { CoopPoolController } from './coop-pool.controller.js';
 import { CoopPoolService } from './coop-pool.service.js';
 import { DeliveryController } from './delivery.controller.js';
@@ -33,7 +34,8 @@ import { createEscrowPayoutDriver, ESCROW_PAYOUT_DRIVER } from './payout.driver.
 
 @Module({
   // Wave SYNCSRV: SyncModule provides the (optional) version-bump hook for
-  // listing writes. SyncModule imports no feature modules, so no cycle.
+  // listing writes. SyncModule imports no feature modules, so there is no
+  // import cycle.
   // Stage 27 (coop pool): FinanceModule provides LedgerService for the
   // escrow-release split postings; FinanceModule does not import this
   // module, so no cycle.
@@ -46,6 +48,7 @@ import { createEscrowPayoutDriver, ESCROW_PAYOUT_DRIVER } from './payout.driver.
   controllers: [MarketplaceController, CommerceController, CoopPoolController, DeliveryController],
   providers: [
     MarketplaceService,
+    CommerceService,
     EscrowService,
     InvoiceService,
     LogisticsService,
