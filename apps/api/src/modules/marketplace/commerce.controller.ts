@@ -196,7 +196,7 @@ export class CommerceController {
       'Checkout: converts the cart (or a selected subset) into marketplace orders, redeems the coupon once and clears the cart'
   })
   async checkout(@Body() dto: CheckoutDto, @CurrentUser() actor: User | null) {
-    assertSelfOrAdmin(actor, userId);
+    assertSelfOrAdmin(actor, dto.userId);
     return { data: await this.commerce.checkout(dto.userId, actor!, dto.itemIds) };
   }
 
