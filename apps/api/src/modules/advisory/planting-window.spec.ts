@@ -205,6 +205,20 @@ describe('renderPulseMessage', () => {
     expect(yo).not.toContain('{plot}');
   });
 
+  it('renders Igbo and Pidgin drafts (wave AG2, 5-language rendering)', () => {
+    const ig = renderPulseMessage(window, { plotName: 'North field', locale: 'ig', forecastDate: '2026-06-01' });
+    const pcm = renderPulseMessage(window, { plotName: 'North field', locale: 'pcm', forecastDate: '2026-06-01' });
+    for (const msg of [ig, pcm]) {
+      expect(msg).toContain('maize');
+      expect(msg).toContain('Open-Meteo');
+      expect(msg).not.toContain('{crop}');
+      expect(msg).not.toContain('{plot}');
+    }
+    const pcmWait = renderPulseMessage(wait, { plotName: 'North field', locale: 'pcm', forecastDate: '2026-06-01' });
+    expect(pcmWait).toContain('No correct planting time');
+    expect(pcmWait).not.toContain('{days}');
+  });
+
   it('renders the wait message honestly (no invented dates)', () => {
     const message = renderPulseMessage(wait, {
       plotName: 'North field',
@@ -216,9 +230,11 @@ describe('renderPulseMessage', () => {
   });
 
   it('falls back to English for unknown locales', () => {
+    // NB: 'ig' was the previous stand-in unknown locale; wave AG2 ships a
+    // real Igbo template, so the fallback case now uses an unsupported tag.
     const message = renderPulseMessage(window, {
       plotName: 'North field',
-      locale: 'ig',
+      locale: 'fr',
       forecastDate: '2026-06-01'
     });
     expect(message).toContain('Plant maize');
