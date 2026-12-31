@@ -98,8 +98,9 @@ describe('OpenMeteoWeatherDriver', () => {
 });
 
 describe('createWeatherDriver', () => {
-  it('defaults to stub', () => {
-    expect(createWeatherDriver({}).name).toBe('stub');
+  it('defaults to live open-meteo (wave AG2); stub is an explicit opt-in', () => {
+    expect(createWeatherDriver({}).name).toBe('open-meteo');
+    expect(createWeatherDriver({ AGRONOMY_WEATHER_DRIVER: 'stub' }).name).toBe('stub');
   });
 
   it('selects open-meteo with the default endpoint', () => {
