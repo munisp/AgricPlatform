@@ -48,6 +48,7 @@ export const HUB_TILES: HubTile[] = [
   { id: 'notifications', label: 'Notifications' },
   { id: 'livestock', label: 'My livestock' },
   { id: 'farms', label: 'My plots' },
+  { id: 'agronomy', label: 'Agronomy advisor' },
   { id: 'agentQueue', label: 'My field queue' },
   { id: 'profile', label: 'View profile' }
 ];
@@ -84,6 +85,8 @@ export interface HomeScreenProps {
   onOpenLivestock: () => void;
   /** Farms wave: plot list/capture entry (optional until all callers wire it). */
   onOpenFarms?: () => void;
+  /** Agronomy wave AG1+AG2: weather/irrigation/pest advisor entry. */
+  onOpenAgronomy?: () => void;
   /** Wave AGENTS: enumerators jump straight to their field queue. */
   onOpenAgentQueue?: () => void;
 }
@@ -102,6 +105,7 @@ export function HomeScreen({
   onOpenNotifications,
   onOpenLivestock,
   onOpenFarms,
+  onOpenAgronomy,
   onOpenAgentQueue
 }: HomeScreenProps) {
   const client = useApiClient();
@@ -209,6 +213,7 @@ export function HomeScreen({
     notifications: onOpenNotifications,
     livestock: onOpenLivestock,
     farms: onOpenFarms,
+    agronomy: onOpenAgronomy,
     agentQueue: onOpenAgentQueue,
     profile: onOpenProfile
   };
