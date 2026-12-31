@@ -16,36 +16,36 @@ import { CurrentUser } from '../../common/auth/current-user.decorator.js';
 import { assertSelfOrAdmin } from '../../common/auth/ownership.js';
 import { Authenticated, Roles } from '../../common/auth/roles.decorator.js';
 import { RolesGuard } from '../../common/auth/roles.guard.js';
-import { CommerceService } from './commerce.service.js';
-import type { CartPricing, Coupon, CouponValidation } from './commerce.service.js';
+import {
+  CommerceService,
+  type AddItemInput,
+  type ApplyCouponInput,
+  type CreateCouponInput
+} from './commerce.service.js';
 
-class AddCartItemDto {
+class AddItemDto implements AddItemInput {
   @IsString()
-  @MinLength(1)
-  @MaxLength(128)
+  @MaxLength(100)
   listingId!: string;
 
   @IsInt()
   @Min(1)
-  @Max(1_000_000)
   quantity!: number;
 }
 
-class UpdateCartItemDto {
+class UpdateQuantityDto {
   @IsInt()
   @Min(0)
-  @Max(1_000_000)
   quantity!: number;
 }
 
-class ApplyCouponDto {
+class ApplyCouponDto implements ApplyCouponInput {
   @IsString()
-  @MinLength(3)
   @MaxLength(64)
   code!: string;
 }
 
-class CreateCouponDto {
+class CreateCouponDto implements CreateCouponInput {
   @IsString()
   @MinLength(3)
   @MaxLength(64)
@@ -53,7 +53,7 @@ class CreateCouponDto {
 
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(0)
   @Max(10_000)
   percentOff?: number;
 
@@ -70,177 +70,173 @@ class CreateCouponDto {
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(1_000_000)
   maxRedemptions?: number;
 
   @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(500)
-  @IsString({ each: true })
-  listingIds?: string[];
-
-  @IsOptional()
   @IsString()
+  @MaxLength(32)
   expiresAt?: string;
 }
 
+class CheckoutDto {
+  @IsString()
+  @MaxLength(100)
+  userId!: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  itemIds?: string[];
+}
+
+class AbandonDto {
+  @IsString()
+  @MaxLength(100)
+  userId!: string;
+}
+
 /**
- * Commerce layer on top of the marketplace order flow: per-buyer carts,
- * coupons and checkout. Checkout delegates to MarketplaceService.placeOrder
- * per line so pricing, escrow and fulfilment stay single-sourced.
+ * Cart + coupons (wave P6). Carts are strictly per-user: every read/write
+ * is ownership-checked against the authenticated actor. Coupon admin is
+ * admin-only; validation and application are user-facing but scoped.
  */
 @ApiTags('commerce')
 @Controller('commerce')
+@UseGuards(RolesGuard)
 export class CommerceController {
   constructor(private readonly commerce: CommerceService) {}
 
   @Get('cart')
-  @UseGuards(RolesGuard)
   @Authenticated()
-  @ApiOperation({ summary: 'Fetch the caller\'s open cart with computed pricing.' })
-  async getCart(@CurrentUser() actor: User | null): Promise<{ data: CartPricing }> {
-    const user = this.requireUser(actor);
-    return { data: await this.commerce.pricingFor(user.id) };
+  @ApiOperation({ summary: "Fetch the caller's active cart" })
+  async cart(@Query('userId') userId: string, @CurrentUser() actor: User | null) {
+    assertSelfOrAdmin(actor, userId);
+    return { data: await this.commerce.cartFor(userId) };
   }
 
   @Post('cart/items')
-  @UseGuards(RolesGuard)
   @Authenticated()
-  @ApiOperation({ summary: 'Add a listing to the caller\'s cart (merges on repeat add).' })
+  @ApiOperation({ summary: 'Add a listing to the cart (quantity merges on repeats)' })
   async addItem(
-    @Body() body: AddCartItemDto,
+    @Query('userId') userId: string,
+    @Body() dto: AddItemDto,
     @CurrentUser() actor: User | null
-  ): Promise<{ data: CartPricing }> {
-    const user = this.requireUser(actor);
-    await this.commerce.addItem(user.id, { listingId: body.listingId, quantity: body.quantity });
-    return { data: await this.commerce.pricingFor(user.id) };
+  ) {
+    assertSelfOrAdmin(actor, userId);
+    return { data: await this.commerce.addItem(userId, dto) };
   }
 
-  @Patch('cart/items/:listingId')
-  @UseGuards(RolesGuard)
+  @Patch('cart/items/:itemId')
   @Authenticated()
-  @ApiOperation({ summary: 'Update a cart line quantity (0 removes the line).' })
+  @ApiOperation({ summary: 'Update a cart item quantity (0 removes it)' })
   async updateItem(
-    @Param('listingId') listingId: string,
-    @Body() body: UpdateCartItemDto,
+    @Query('userId') userId: string,
+    @Param('itemId') itemId: string,
+    @Body() dto: UpdateQuantityDto,
     @CurrentUser() actor: User | null
-  ): Promise<{ data: CartPricing }> {
-    const user = this.requireUser(actor);
-    await this.commerce.updateItemQuantity(user.id, listingId, body.quantity);
-    return { data: await this.commerce.pricingFor(user.id) };
+  ) {
+    assertSelfOrAdmin(actor, userId);
+    return { data: await this.commerce.updateItemQuantity(userId, itemId, dto.quantity) };
   }
 
-  @Delete('cart/items/:listingId')
-  @UseGuards(RolesGuard)
+  @Delete('cart/items/:itemId')
   @Authenticated()
-  @ApiOperation({ summary: 'Remove a single line from the cart.' })
+  @ApiOperation({ summary: 'Remove an item from the cart' })
   async removeItem(
-    @Param('listingId') listingId: string,
+    @Query('userId') userId: string,
+    @Param('itemId') itemId: string,
+    @Body() dto: UpdateQuantityDto,
     @CurrentUser() actor: User | null
-  ): Promise<{ data: CartPricing }> {
-    const user = this.requireUser(actor);
-    await this.commerce.removeItem(user.id, listingId);
-    return { data: await this.commerce.pricingFor(user.id) };
+  ) {
+    assertSelfOrAdmin(actor, userId);
+    return { data: await this.commerce.removeItem(userId, itemId) };
   }
 
   @Delete('cart')
-  @UseGuards(RolesGuard)
   @Authenticated()
-  @ApiOperation({ summary: 'Abandon the caller\'s open cart.' })
-  async abandonCart(@CurrentUser() actor: User | null): Promise<{ data: { abandoned: boolean } }> {
-    const user = this.requireUser(actor);
-    return { data: { abandoned: await this.commerce.abandonCart(user.id) } };
+  @ApiOperation({ summary: 'Clear the cart' })
+  async clearCart(@Query('userId') userId: string, @CurrentUser() actor: User | null) {
+    assertSelfOrAdmin(actor, userId);
+    return { data: await this.commerce.clearCart(userId) };
   }
 
   @Post('cart/coupon')
-  @UseGuards(RolesGuard)
   @Authenticated()
-  @ApiOperation({ summary: 'Apply a coupon code to the open cart.' })
+  @ApiOperation({ summary: 'Apply a coupon code to the cart (single coupon per cart)' })
   async applyCoupon(
-    @Body() body: ApplyCouponDto,
+    @Query('userId') userId: string,
+    @Body() dto: ApplyCouponDto,
     @CurrentUser() actor: User | null
-  ): Promise<{ data: CouponValidation }> {
-    const user = this.requireUser(actor);
-    return { data: await this.commerce.applyCoupon(user.id, body.code) };
+  ) {
+    assertSelfOrAdmin(actor, userId);
+    return { data: await this.commerce.applyCoupon(userId, dto) };
   }
 
   @Delete('cart/coupon')
-  @UseGuards(RolesGuard)
   @Authenticated()
-  @ApiOperation({ summary: 'Remove the applied coupon from the open cart.' })
-  async removeCoupon(@CurrentUser() actor: User | null): Promise<{ data: CartPricing }> {
-    const user = this.requireUser(actor);
-    await this.commerce.removeCoupon(user.id);
-    return { data: await this.commerce.pricingFor(user.id) };
+  @ApiOperation({ summary: 'Remove the applied coupon' })
+  async removeCoupon(@Query('userId') userId: string, @CurrentUser() actor: User | null) {
+    assertSelfOrAdmin(actor, userId);
+    return { data: await this.commerce.removeCoupon(userId) };
+  }
+
+  @Get('cart/pricing')
+  @Authenticated()
+  @ApiOperation({ summary: 'Server-side cart pricing with coupon discount applied' })
+  async pricing(@Query('userId') userId: string, @CurrentUser() actor: User | null) {
+    assertSelfOrAdmin(actor, userId);
+    return { data: await this.commerce.pricingFor(userId) };
   }
 
   @Post('cart/checkout')
-  @UseGuards(RolesGuard)
   @Authenticated()
   @ApiOperation({
     summary:
-      'Place one marketplace order per cart line (idempotent per line), redeem the coupon once, and close the cart.'
+      'Checkout: converts the cart (or a selected subset) into marketplace orders, redeems the coupon once and clears the cart'
   })
-  async checkout(@CurrentUser() actor: User | null): Promise<{ data: { orderIds: string[] } }> {
-    const user = this.requireUser(actor);
-    return { data: { orderIds: await this.commerce.checkout(user.id) } };
+  async checkout(@Body() dto: CheckoutDto, @CurrentUser() actor: User | null) {
+    assertSelfOrAdmin(actor, dto.userId);
+    return { data: await this.commerce.checkout(dto.userId, actor!, dto.itemIds) };
+  }
+
+  @Post('cart/abandon')
+  @Authenticated()
+  @ApiOperation({ summary: 'Abandon the active cart (recovery automation reads abandoned carts)' })
+  async abandon(@Body() dto: AbandonDto, @CurrentUser() actor: User | null) {
+    assertSelfOrAdmin(actor, userId);
+    return { data: await this.commerce.abandonCart(dto.userId) };
   }
 
   @Get('coupons')
-  @UseGuards(RolesGuard)
   @Roles('admin')
-  @ApiOperation({ summary: 'List all coupons (admin).' })
-  async listCoupons(): Promise<{ data: Coupon[] }> {
+  @ApiOperation({ summary: 'List coupons (admin)' })
+  async listCoupons() {
     return { data: await this.commerce.listCoupons() };
   }
 
   @Post('coupons')
-  @UseGuards(RolesGuard)
   @Roles('admin')
-  @ApiOperation({ summary: 'Create a coupon (admin). Exactly one of percentOff / amountOffNaira.' })
-  async createCoupon(@Body() body: CreateCouponDto): Promise<{ data: Coupon }> {
-    return {
-      data: await this.commerce.createCoupon({
-        code: body.code,
-        percentOff: body.percentOff,
-        amountOffNaira: body.amountOffNaira,
-        minSubtotalNaira: body.minSubtotalNaira,
-        maxRedemptions: body.maxRedemptions,
-        listingIds: body.listingIds,
-        expiresAt: body.expiresAt
-      })
-    };
+  @ApiOperation({ summary: 'Create a coupon (admin)' })
+  async createCoupon(@Body() dto: CreateCouponDto, @CurrentUser() actor: User | null) {
+    return { data: await this.commerce.createCoupon(dto, actor!) };
   }
 
   @Delete('coupons/:code')
-  @UseGuards(RolesGuard)
   @Roles('admin')
-  @ApiOperation({ summary: 'Deactivate a coupon (admin).' })
-  async deactivateCoupon(@Param('code') code: string): Promise<{ data: { deactivated: boolean } }> {
-    return { data: { deactivated: await this.commerce.deactivateCoupon(code) } };
+  @ApiOperation({ summary: 'Deactivate a coupon (admin)' })
+  async deactivateCoupon(@Param('code') code: string, @CurrentUser() actor: User | null) {
+    return { data: await this.commerce.deactivateCoupon(code, actor!) };
   }
 
-  @Get('coupons/:code/validate')
-  @UseGuards(RolesGuard)
+  @Post('coupons/validate')
   @Authenticated()
-  @ApiOperation({ summary: 'Validate a coupon code against the caller\'s open cart.' })
-  async validateCoupon(
-    @Param('code') code: string,
-    @CurrentUser() actor: User | null,
-    @Query('subtotalNaira') subtotalNaira?: string
-  ): Promise<{ data: CouponValidation }> {
-    const user = this.requireUser(actor);
-    const override = subtotalNaira != null ? Number.parseInt(subtotalNaira, 10) : undefined;
-    if (override != null && (!Number.isFinite(override) || override < 0)) {
-      throw new ForbiddenException('subtotalNaira must be a non-negative integer');
-    }
-    return { data: await this.commerce.validateCoupon(user.id, code, override) };
-  }
-
-  private requireUser(actor: User | null): User {
+  @ApiOperation({ summary: 'Validate a coupon against a subtotal without mutating the cart' })
+  async validateCoupon(@Body() dto: { code: string; subtotalNaira: number }, @CurrentUser() actor: User | null) {
     if (!actor) {
-      throw new ForbiddenException('authenticated user required');
+      throw new ForbiddenException('Authentication required');
     }
-    return actor;
+    return { data: await this.commerce.validateCoupon(dto.code, dto.subtotalNaira) };
   }
 }
