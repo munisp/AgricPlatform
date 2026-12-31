@@ -16,6 +16,174 @@
       "added": "2026-08-10",
       "expires": "2027-03-31",
       "justification": "DoS via infinite loops in the JXL and HEIF parsers. Same exposure analysis as GHSA-w3rx-r6r6-pgpr: build-time-only transitive dependency of the Expo/metro bundler, no runtime surface, repo-controlled inputs; fixes are 2.x-only and require node >=22 while metro pins ^1.0.2, so no compatible fix exists on node 20. Re-evaluate at expiry."
+    },
+    {
+      "id": "GHSA-25mm-r35j-6hgm",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar UnpackSync never completes sync-stream extraction after any failing entry (PEND/UNPEND imbalance). No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-mhqm-9wj8-w7r4",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Symlink containment bypass via nested symlink + '..' (lexical linkpath check). No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-jmj2-9c5q-vw73",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Symlink linkpath containment bypass via entry paths ending in '/.'. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-hqgx-p3r3-2cfg",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: SymbolicLink extraction escapes the extraction directory on non-Windows hosts via a backslash separator differential. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-gvrf-jx37-rjv5",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Symlink linkpath escape check is lexical: '..' after an in-archive symlink creates symlinks outside the extraction directory. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-6wwr-g865-f46r",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Nested symlink target can escape node-tar extraction root. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-4pf9-5fpx-xmr6",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Symlink target escapes the extraction directory through an in-archive symlink chain. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-3wwj-8j6r-q339",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Symlink containment bypass via chained symlinks lets tar.x() create links that resolve outside the extraction directory (regression since 7.5.5). No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-98v3-7xjr-fg83",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar async extraction deadlocks permanently when an entry's linkpath is a hierarchical relative of its own path. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-wpwg-r92p-fjjh",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Incomplete NUL-byte truncation in ustar, GNU, and PAX names causes name differentials and async crashes. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-rgjp-p5j7-w36x",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar parses PAX extended headers by newline-splitting instead of length-delimiting, causing record dropping and forged-field injection. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-qv2w-fc3h-pm27",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Archive framing differential from PAX size still being applied to GNU/PAX meta entries via ReadEntry and related size/precedence inconsistencies. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-mpg7-vg3p-wc3m",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Newline injection in PAX extended-header records enables entry-attribute forgery (path overwrite \u2192 npm postinstall RCE on Windows). No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-ffhw-4r4q-5cwv",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Global PAX extended header injects attacker-controlled linkpath into tar.Parser entries, bypassing strict-mode validation. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-7c32-79xj-j3jp",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: A small archive exhausts memory or CPU through path-reservation bookkeeping. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-72fp-85cc-g945",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar crashes the process with an uncaught exception on a 4-byte zstd magic header when the Node runtime lacks native zstd. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-xm6h-2993-3ch9",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar PathReservations.getDirs() quadratic memory amplification via unbounded symlink linkpath depth \u2014 uncatchable OOM process kill. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-9hmx-4f52-v64x",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Decompression within the ratio limit is buffered in memory without backpressure, and zero-size entries queue without bound. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-5qxq-cgm8-6j7r",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar async extract: deep symlink linkpath reaches quadratic getDirs, causing uncatchable heap-exhaustion DoS. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-343g-5v7x-x325",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Uncapped linkpath drives quadratic getDirs in async path reservation causing uncatchable OOM DoS. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
+    },
+    {
+      "id": "GHSA-9239-v992-p74f",
+      "package": "tar",
+      "severity": "high",
+      "added": "2026-12-31",
+      "expires": "2027-03-31",
+      "justification": "node-tar: node-tar: Denial of service via unbounded memory allocation bypassing maxDecompressionRatio. No node-20-compatible fix exists: every fix shipped in tar 8.x, which requires node >=22 (repo standard is node 20; tar 7.5.24 is the final 7.x). Reachable ONLY through @expo/cli during Expo app-bundle build inside CI/EAS \u2014 never in the shipped API/PWA/mobile runtime \u2014 and the only archives it extracts are npm-registry tarballs, i.e. the same trust boundary as npm install itself, never untrusted user input. Re-evaluate when the repo moves to node 22+ (then override tar to ^8.2.3) or a 7.x patch releases."
     }
   ]
 }
