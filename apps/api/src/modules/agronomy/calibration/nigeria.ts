@@ -11,7 +11,6 @@
  * pending_agronomist_review until an extension partner validates them.
  */
 import {
-  CROP_RULES,
   addDays,
   daysBetween,
   findCropRule,
