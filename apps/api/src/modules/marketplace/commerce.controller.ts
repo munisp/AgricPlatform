@@ -147,7 +147,6 @@ export class CommerceController {
   async removeItem(
     @Query('userId') userId: string,
     @Param('itemId') itemId: string,
-    @Body() dto: UpdateQuantityDto,
     @CurrentUser() actor: User | null
   ) {
     assertSelfOrAdmin(actor, userId);
@@ -197,7 +196,7 @@ export class CommerceController {
       'Checkout: converts the cart (or a selected subset) into marketplace orders, redeems the coupon once and clears the cart'
   })
   async checkout(@Body() dto: CheckoutDto, @CurrentUser() actor: User | null) {
-    assertSelfOrAdmin(actor, dto.userId);
+    assertSelfOrAdmin(actor, userId);
     return { data: await this.commerce.checkout(dto.userId, actor!, dto.itemIds) };
   }
 
@@ -205,7 +204,7 @@ export class CommerceController {
   @Authenticated()
   @ApiOperation({ summary: 'Abandon the active cart (recovery automation reads abandoned carts)' })
   async abandon(@Body() dto: AbandonDto, @CurrentUser() actor: User | null) {
-    assertSelfOrAdmin(actor, userId);
+    assertSelfOrAdmin(actor, dto.userId);
     return { data: await this.commerce.abandonCart(dto.userId) };
   }
 
