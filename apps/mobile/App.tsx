@@ -30,6 +30,7 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
 import { MarketplaceScreen } from './src/screens/MarketplaceScreen';
 import { LivestockScreen } from './src/screens/LivestockScreen';
+import { AgronomyScreen } from './src/screens/AgronomyScreen';
 import { FarmsScreen } from './src/screens/FarmsScreen';
 import { PlotCaptureScreen } from './src/screens/PlotCaptureScreen';
 import { NotificationsScreen } from './src/screens/NotificationsScreen';
@@ -68,6 +69,7 @@ export type RootStackParamList = {
   Notifications: undefined;
   Livestock: undefined;
   Farms: undefined;
+  Agronomy: undefined;
   PlotCapture: undefined;
   AgentQueue: undefined;
   Profile: undefined;
@@ -218,6 +220,7 @@ export default function App() {
                     onOpenNotifications={() => navigation.navigate('Notifications')}
                     onOpenLivestock={() => navigation.navigate('Livestock')}
                     onOpenFarms={() => navigation.navigate('Farms')}
+                    onOpenAgronomy={() => navigation.navigate('Agronomy')}
                     onOpenAgentQueue={() => navigation.navigate('AgentQueue')}
                   />
                 )}
@@ -262,6 +265,9 @@ export default function App() {
                 {({ navigation }) => (
                   <FarmsScreen onCapturePlot={() => navigation.navigate('PlotCapture')} />
                 )}
+              </Stack.Screen>
+              <Stack.Screen name="Agronomy" options={{ title: 'Agronomy advisor' }}>
+                {() => <AgronomyScreen locationService={locationService} />}
               </Stack.Screen>
               <Stack.Screen name="PlotCapture" options={{ title: 'Capture plot' }}>
                 {({ navigation }) => (
