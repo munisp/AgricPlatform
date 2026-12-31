@@ -25,7 +25,14 @@ import { OrderStatusNotificationsListener } from './order-status-notifications.l
     SyncModule
   ],
   controllers: [NotificationsController, NotificationsStreamController],
-  providers: [NotificationsService, InboundConversationsService, DeliveryRetryService],
+  providers: [
+    NotificationsService,
+    InboundConversationsService,
+    DeliveryRetryService,
+    // GAP-H05: first real end-to-end consumer on the default event path —
+    // notifies the buyer on delivery-critical order transitions.
+    OrderStatusNotificationsListener
+  ],
   exports: [NotificationsService, InboundConversationsService, DeliveryRetryService]
 })
 export class NotificationsModule {}
