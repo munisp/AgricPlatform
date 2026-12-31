@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BadRequestException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { AgronomyService } from './agronomy.service.js';
+import { StubWeatherDriver, type WeatherDriver } from './weather/weather.drivers.js';
 
 const actor = { id: 'user-1' } as never;
 const envBackup = { ...process.env };
@@ -57,6 +58,30 @@ describe('AgronomyService (stub drivers)', () => {
     expect(res.calibration.packVersion).toBe('ng-calibration-v1');
     expect(res.zone).toBe('derived_savanna'); // lat 6.5 ∈ [5.5, 7.5)
     expect(res.advice.length).toBeGreaterThan(0);
+  });
+
+  it('labels the local PM fallback when the driver has no ETo (wave AG3)', async () => {
+    const res = await freshService().getWaterNeed(actor, 6.5, 3.4, 'maize', '2026-01-01', 2);
+    expect(res.etoSource).toBe('fao56-pm');
+  });
+
+  it('prefers the provider ETo when the driver supplies it (wave AG3)', async () => {
+    const svc = freshService();
+    const base = await new StubWeatherDriver().forecast(6.5, 3.4, 7);
+    const fake: WeatherDriver = {
+      name: 'open-meteo',
+      forecast: async () => ({
+        ...base,
+        basis: 'live',
+        source: 'open-meteo',
+        days: base.days.map((d) => ({ ...d, etoMm: 5 }))
+      }),
+      status: async () => ({ configured: true, healthy: true, detail: 'fake' })
+    };
+    (svc as unknown as { weatherDriver: WeatherDriver }).weatherDriver = fake;
+    const res = await svc.getWaterNeed(actor, 6.5, 3.4, 'maize', '2026-01-01', 2);
+    expect(res.etoSource).toBe('open-meteo');
+    expect(res.days.every((d) => d.etoMm === 5)).toBe(true);
   });
 
   it('localizes irrigation advice', async () => {
