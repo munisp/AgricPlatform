@@ -8,3 +8,18 @@
 #  - Revisit on every @temporalio/* upgrade; remove this ignore once upstream ships quinn-proto >= 0.11.15.
 #  - Expiry (audit-exceptions.json discipline): revisit by 2026-11-10; this ignore must be re-justified or removed then.
 GHSA-4w2j-m93h-cj5j
+
+# CVE-2026-115905 / -115907 / -115908 / -115909 — Rust zip crate 8.5.1 (1 CRITICAL + 3 HIGH)
+# inside @temporalio/core-bridge's bundled Cargo.lock.
+# VEX-style justification (2026-12-31), same exposure class as GHSA-4w2j-m93h-cj5j above:
+#  - Source: third-party build manifest of the compiled bridge binary, not a direct dependency.
+#  - Not exploitable in our runtime path: Temporal is OFF by default (WORKFLOW_ORCHESTRATOR=stub);
+#    when enabled the worker is a gRPC CLIENT to a self-hosted Temporal server and never extracts
+#    attacker-supplied archives — the zip crate code path is not reachable with untrusted input.
+#  - No fixed upstream release exists (@temporalio/core-bridge 1.21.1, latest, still builds zip 8.5.1).
+#  - Revisit on every @temporalio/* upgrade; remove once upstream ships zip >= 9.0.5.
+#  - Expiry (audit-exceptions.json discipline): revisit by 2027-03-31.
+CVE-2026-115905
+CVE-2026-115907
+CVE-2026-115908
+CVE-2026-115909
