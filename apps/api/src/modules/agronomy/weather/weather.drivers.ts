@@ -42,6 +42,15 @@ export interface DailyForecast {
   gustMaxKmh: number;
   /** Incoming shortwave radiation (MJ/m²/day) for ETo. */
   shortwaveMjM2Day: number;
+  /**
+   * Provider-computed FAO-56 Penman-Monteith ETo (mm/day), when the driver
+   * supplies it. Wave AG3 (OpenAgri runtime-conformance fix): the live
+   * Open-Meteo driver serves its et0_fao_evapotranspiration — the same
+   * variable OpenAgri IrrigationManagement serves — and the water-need
+   * path prefers it over the locally-computed PM. Undefined on the stub
+   * driver, which keeps the local PM as its (labelled) fallback.
+   */
+  etoMm?: number;
 }
 
 export interface WeatherForecast {
@@ -173,6 +182,7 @@ interface OpenMeteoResponse {
     wind_speed_10m_max?: number[];
     wind_gusts_10m_max?: number[];
     shortwave_radiation_sum?: number[];
+    et0_fao_evapotranspiration?: number[];
   };
 }
 
@@ -205,7 +215,7 @@ export class OpenMeteoWeatherDriver implements WeatherDriver {
       `${this.baseUrl}/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
       '&hourly=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,wind_gusts_10m' +
       '&daily=temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean,precipitation_sum,' +
-      'wind_speed_10m_max,wind_gusts_10m_max,shortwave_radiation_sum' +
+      'wind_speed_10m_max,wind_gusts_10m_max,shortwave_radiation_sum,et0_fao_evapotranspiration' +
       `&forecast_days=${Math.min(Math.max(days, 1), 7)}&timezone=Africa%2FLagos&wind_speed_unit=kmh`;
     let lastError: unknown;
     for (let attempt = 0; attempt <= OPENMETEO_RETRIES; attempt += 1) {
@@ -256,7 +266,10 @@ export class OpenMeteoWeatherDriver implements WeatherDriver {
       precipitationMm: d.precipitation_sum?.[i] ?? 0,
       windMaxKmh: d.wind_speed_10m_max?.[i] ?? 0,
       gustMaxKmh: d.wind_gusts_10m_max?.[i] ?? 0,
-      shortwaveMjM2Day: d.shortwave_radiation_sum?.[i] ?? 0
+      shortwaveMjM2Day: d.shortwave_radiation_sum?.[i] ?? 0,
+      ...(d.et0_fao_evapotranspiration?.[i] !== undefined
+        ? { etoMm: d.et0_fao_evapotranspiration[i] }
+        : {})
     }));
     return {
       latitude: body.latitude ?? latitude,
