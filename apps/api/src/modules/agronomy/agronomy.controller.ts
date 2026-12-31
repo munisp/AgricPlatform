@@ -40,7 +40,7 @@ export class AgronomyController {
   @Authenticated()
   @ApiOperation({
     summary:
-      'Normalised weather forecast (hourly + daily) for a point. Simulated fixture unless AGRONOMY_WEATHER_DRIVER=open-meteo.'
+      'Normalised weather forecast (hourly + daily) for a point. Live Open-Meteo by default; AGRONOMY_WEATHER_DRIVER=stub selects the simulated fixture.'
   })
   async forecast(
     @CurrentUser() actor: User | null,
@@ -61,41 +61,44 @@ export class AgronomyController {
   @Get('weather/thi-alerts')
   @Authenticated()
   @ApiOperation({
-    summary: 'Temperature-Humidity Index heat-stress alerts (none/minor/moderate/severe/critical).'
+    summary: 'Temperature-Humidity Index heat-stress alerts (none/minor/moderate/severe/critical). Localized advice via ?locale=en|ha|yo|ig|pcm.'
   })
   async thiAlerts(
     @CurrentUser() actor: User | null,
     @Query('lat') lat?: string,
-    @Query('long') long?: string
+    @Query('long') long?: string,
+    @Query('locale') locale?: string
   ) {
     return {
-      data: await this.agronomy.getThiAlerts(actor, parseCoordinate(lat, 'lat'), parseCoordinate(long, 'long'))
+      data: await this.agronomy.getThiAlerts(actor, parseCoordinate(lat, 'lat'), parseCoordinate(long, 'long'), locale)
     };
   }
 
   @Get('weather/spray-windows')
   @Authenticated()
-  @ApiOperation({ summary: 'Per-day spray-condition windows (wind/temp/RH/no-rain daylight hours).' })
+  @ApiOperation({ summary: 'Per-day spray-condition windows (wind/temp/RH/no-rain daylight hours). Localized advice via ?locale.' })
   async spray(
     @CurrentUser() actor: User | null,
     @Query('lat') lat?: string,
-    @Query('long') long?: string
+    @Query('long') long?: string,
+    @Query('locale') locale?: string
   ) {
     return {
-      data: await this.agronomy.getSprayWindows(actor, parseCoordinate(lat, 'lat'), parseCoordinate(long, 'long'))
+      data: await this.agronomy.getSprayWindows(actor, parseCoordinate(lat, 'lat'), parseCoordinate(long, 'long'), locale)
     };
   }
 
   @Get('weather/uav-conditions')
   @Authenticated()
-  @ApiOperation({ summary: 'Per-day UAV (spray-drone) flight-condition verdicts.' })
+  @ApiOperation({ summary: 'Per-day UAV (spray-drone) flight-condition verdicts. Localized advice via ?locale.' })
   async uav(
     @CurrentUser() actor: User | null,
     @Query('lat') lat?: string,
-    @Query('long') long?: string
+    @Query('long') long?: string,
+    @Query('locale') locale?: string
   ) {
     return {
-      data: await this.agronomy.getUavConditions(actor, parseCoordinate(lat, 'lat'), parseCoordinate(long, 'long'))
+      data: await this.agronomy.getUavConditions(actor, parseCoordinate(lat, 'lat'), parseCoordinate(long, 'long'), locale)
     };
   }
 
@@ -110,7 +113,7 @@ export class AgronomyController {
   @Authenticated()
   @ApiOperation({
     summary:
-      'FAO-56 Penman-Monteith crop water need for a crop + planting date (ETo, Kc, net irrigation).'
+      'FAO-56 Penman-Monteith crop water need for a crop + planting date (ETo, Kc, net irrigation). Zone-adjusted stage lengths; localized advice via ?locale.'
   })
   async waterNeed(
     @CurrentUser() actor: User | null,
@@ -118,7 +121,8 @@ export class AgronomyController {
     @Query('long') long?: string,
     @Query('crop') crop?: string,
     @Query('plantedAt') plantedAt?: string,
-    @Query('areaHectares') areaHectares?: string
+    @Query('areaHectares') areaHectares?: string,
+    @Query('locale') locale?: string
   ) {
     if (!crop) throw new BadRequestException('crop is required');
     if (!plantedAt) throw new BadRequestException('plantedAt is required (ISO date)');
@@ -129,7 +133,8 @@ export class AgronomyController {
         parseCoordinate(long, 'long'),
         crop,
         plantedAt,
-        parsePositive(areaHectares, 'areaHectares', 1)
+        parsePositive(areaHectares, 'areaHectares', 1),
+        locale
       )
     };
   }
@@ -143,17 +148,28 @@ export class AgronomyController {
 
   @Get('pest/risk')
   @Authenticated()
-  @ApiOperation({ summary: 'Growing degree-day pest risk assessment for a point.' })
+  @ApiOperation({ summary: 'Growing degree-day pest risk assessment for a point. Localized severity advice via ?locale.' })
   async pestRisk(
     @CurrentUser() actor: User | null,
     @Query('lat') lat?: string,
     @Query('long') long?: string,
-    @Query('pest') pest?: string
+    @Query('pest') pest?: string,
+    @Query('locale') locale?: string
   ) {
     if (!pest) throw new BadRequestException('pest is required');
     return {
-      data: await this.agronomy.getPestRisk(actor, parseCoordinate(lat, 'lat'), parseCoordinate(long, 'long'), pest)
+      data: await this.agronomy.getPestRisk(actor, parseCoordinate(lat, 'lat'), parseCoordinate(long, 'long'), pest, locale)
     };
+  }
+
+  @Get('zones')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Nigerian agro-ecological zone classification + wet-season windows for a latitude (wave AG2 calibration layer).'
+  })
+  async zones(@CurrentUser() actor: User | null, @Query('lat') lat?: string) {
+    return { data: this.agronomy.getZoneReport(actor, parseCoordinate(lat, 'lat')) };
   }
 
   @Get('ocsm/plots/:plotId')
