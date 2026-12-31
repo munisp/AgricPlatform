@@ -56,8 +56,8 @@ export const CROP_RULES: readonly CropRule[] = [
   { crop: 'sesame', aliases: ['beniseed', 'ridi'], onsetRainMm: 15, windowDays: 14, seasonStartMonth: 6, seasonEndMonth: 7 }
 ];
 
-/** Locales with shipped message templates. */
-export const PULSE_LOCALES = ['en', 'ha', 'yo'] as const;
+/** Locales with shipped message templates (wave AG2 added ig + pcm drafts). */
+export const PULSE_LOCALES = ['en', 'ha', 'yo', 'ig', 'pcm'] as const;
 export type PulseLocale = (typeof PULSE_LOCALES)[number];
 
 export interface DailyRainPoint {
@@ -244,6 +244,22 @@ const TEMPLATES: Record<PulseLocale, { window: string; wait: string }> = {
     wait:
       'AgricPlatform: Ko si window ogbin to da looto fun {crop} ni oko {plot} ninu ojo {days} to n bo. ' +
       'Ojo asotele ko to — duro, ki o si tun wo o. Asotele: Open-Meteo {forecast}.'
+  },
+  ig: {
+    window:
+      'AgricPlatform: Kụọ {crop} n’ubi {plot} n’etiti {start} na {end}. ' +
+      'A na-atụ anya mmalite mmiri ozuzo na {onset} ({rain}mm n’ime ụbọchị 3). Amụma: Open-Meteo {forecast}.',
+    wait:
+      'AgricPlatform: Enweghi oge ọkụkụ kwesịrị ekwesi maka {crop} n’ubi {plot} n’ime ụbọchị {days} na-abịa. ' +
+      'Mmiri ozuzo a tụrụ anya erughị ọkwa — chere, lelee ọzọ. Amụma: Open-Meteo {forecast}.'
+  },
+  pcm: {
+    window:
+      'AgricPlatform: Plant {crop} for plot {plot} between {start} and {end}. ' +
+      'Rain go start around {onset} ({rain}mm inside 3 days). Forecast: Open-Meteo {forecast}.',
+    wait:
+      'AgricPlatform: No correct planting time for {crop} for plot {plot} inside di next {days} days. ' +
+      'Di rain wey dem forecast no reach — wait and check again. Forecast: Open-Meteo {forecast}.'
   }
 };
 
