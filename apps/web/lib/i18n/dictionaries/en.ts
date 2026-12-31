@@ -85,7 +85,7 @@ export const en = {
     items: {
       farms: { title: 'Farms and plots', desc: 'Map plots, plantings and harvests.' },
       advisory: { title: 'Advisory', desc: 'Weather, pests and prices for your state.' },
-      agronomy: { title: 'Agronomy advisor', desc: 'Weather, heat stress, spray windows, irrigation and pest risk for your fields.' },
+      agronomy: { title: 'Agronomy advisor', desc: 'Weather, irrigation and pest risk for fields.' },
       learning: { title: 'Learning Academy', desc: 'Short courses with verifiable certificates.' },
       knowledge: { title: 'Knowledge library', desc: 'Guides and podcasts that work offline.' },
       marketplace: { title: 'Marketplace', desc: 'Buy and sell with escrow-ready orders.' },
