@@ -386,3 +386,101 @@ export function reportAgentAssignmentProgress(
     ...(idempotencyKey ? { idempotencyKey } : {})
   });
 }
+
+/* --------------------------- agronomy (waves AG1+AG2) ------------------- */
+
+export interface AgronomyThiAlert {
+  date: string;
+  thi: number;
+  severity: 'none' | 'minor' | 'moderate' | 'severe' | 'critical';
+  advice: string;
+}
+
+export interface AgronomyThiResponse {
+  basis: 'live' | 'stub';
+  source: string;
+  locale: string;
+  alerts: AgronomyThiAlert[];
+}
+
+export interface AgronomySprayDay {
+  date: string;
+  verdict: 'good' | 'marginal' | 'poor';
+  advice: string;
+}
+
+export interface AgronomyWaterNeed {
+  crop: string;
+  zone: string;
+  basis: 'live' | 'stub';
+  advice: string;
+  totals: { etcMm: number; netIrrigationMm: number; netIrrigationLitres: number };
+  days: { date: string; etoMm: number; rainMm: number; netIrrigationMm: number }[];
+  calibration: { status: string; packVersion: string };
+}
+
+export interface AgronomyPestRisk {
+  pestId: string;
+  pestName: string;
+  severity: 'low' | 'moderate' | 'high';
+  severityAdvice: string;
+  currentStage: string;
+  nextStage?: { stage: string; etaDays?: number };
+  basis: 'live' | 'stub';
+  calibration: { status: string };
+}
+
+export interface AgronomyPestCatalogueEntry {
+  id: string;
+  name: string;
+  crops: string[];
+}
+
+export function fetchAgronomyThiAlerts(
+  client: ApiClient,
+  params: { lat: number; long: number; locale?: string },
+  options?: ReadOptions
+): Promise<{ data: AgronomyThiResponse }> {
+  return client.apiFetch('/agronomy/weather/thi-alerts', { query: { ...params }, ...options });
+}
+
+export function fetchAgronomySprayWindows(
+  client: ApiClient,
+  params: { lat: number; long: number; locale?: string },
+  options?: ReadOptions
+): Promise<{ data: { basis: 'live' | 'stub'; days: AgronomySprayDay[] } }> {
+  return client.apiFetch('/agronomy/weather/spray-windows', { query: { ...params }, ...options });
+}
+
+export function fetchAgronomyWaterNeed(
+  client: ApiClient,
+  params: { lat: number; long: number; crop: string; plantedAt: string; areaHectares?: number; locale?: string },
+  options?: ReadOptions
+): Promise<{ data: AgronomyWaterNeed }> {
+  return client.apiFetch('/agronomy/irrigation/water-need', { query: { ...params }, ...options });
+}
+
+export function fetchAgronomyPestCatalogue(
+  client: ApiClient,
+  options?: ReadOptions
+): Promise<{ data: AgronomyPestCatalogueEntry[] }> {
+  return client.apiFetch('/agronomy/pest/catalogue', { ...options });
+}
+
+export function fetchAgronomyPestRisk(
+  client: ApiClient,
+  params: { lat: number; long: number; pest: string; locale?: string },
+  options?: ReadOptions
+): Promise<{ data: AgronomyPestRisk }> {
+  return client.apiFetch('/agronomy/pest/risk', { query: { ...params }, ...options });
+}
+
+export function registerAgronomyGeoId(
+  client: ApiClient,
+  input: { plotId?: string; wkt?: string },
+  options?: ReadOptions
+): Promise<{ data: { geoid: string; basis: 'live' | 'stub'; source: string; registeredAt: string } }> {
+  return client.apiFetch('/agronomy/geoid/register', { method: 'POST', body: input, ...options });
+}
+
+/* --- end agronomy --- */
