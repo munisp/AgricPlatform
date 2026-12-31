@@ -92,6 +92,8 @@ export interface WaterNeedResult {
     netIrrigationLitresPerHectare: number;
   }[];
   totals: { etcMm: number; netIrrigationMm: number; netIrrigationLitres: number };
+  /** ETo provenance (wave AG3): provider et0 vs local PM fallback. */
+  etoSource?: 'open-meteo' | 'fao56-pm' | 'mixed';
   advice: string;
   calibration: CalibrationBlock;
 }
