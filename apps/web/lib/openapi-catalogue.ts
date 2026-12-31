@@ -312,6 +312,16 @@ export const OPENAPI_CATALOGUE: CatalogueSection[] = [
           "webhooks:manage"
         ],
         "response": "{ 200 }"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/partner/webhooks/{id}/rotate-secret",
+        "summary": "Rotate a webhook subscription secret (dual-signature grace: default 24h, max 7d; new secret returned once)",
+        "auth": "client-credentials",
+        "scopes": [
+          "webhooks:manage"
+        ],
+        "response": "{ 201 }"
       }
     ]
   },
