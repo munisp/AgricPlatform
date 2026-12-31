@@ -1,37 +1,21 @@
 {
-  "$comment": "VEX-style exceptions for the blocking production dependency audit (scripts/npm-audit-gate.mjs). Every entry must carry a justification and an expiry; an entry whose advisory disappears from npm audit output is flagged stale and must be removed. This file is the ONLY place advisories may be excepted — never silence the audit globally.",
+  "$comment": "VEX-style exceptions for the blocking production dependency audit (scripts/npm-audit-gate.mjs). Every entry must carry a justification and an expiry; an entry whose advisory disappears from npm audit output is flagged stale and must be removed. This file is the ONLY place advisories may be excepted \u2014 never silence the audit globally.",
   "exceptions": [
     {
       "id": "GHSA-w3rx-r6r6-pgpr",
       "package": "image-size",
       "severity": "high",
       "added": "2026-08-10",
-      "expires": "2026-11-10",
-      "justification": "DoS via infinite loop in the ICNS parser. image-size is reachable ONLY through metro/@expo/metro image processing at app-bundle build time inside CI/EAS — it never runs in the shipped PWA/API/mobile runtime and never processes untrusted user input (bundled assets are committed to this repo). No fixed version has been published (advisory range is '*'); the npm-suggested 'fix' downgrades expo to v46, which is not a fix. Re-evaluate at expiry or when a patched image-size/metro releases."
+      "expires": "2027-03-31",
+      "justification": "DoS via infinite loop in the ICNS parser. image-size is reachable ONLY through metro/@expo/metro image processing at app-bundle build time inside CI/EAS \u2014 never in the shipped PWA/API/mobile runtime, inputs are repo-controlled assets. Fixes shipped in image-size 2.x but 2.x requires node >=22 (repo standard is node 20) and metro 0.83/0.87 pins image-size ^1.0.2, so no compatible fix exists. Re-evaluate when the repo moves to node 22+ or a 1.x patch releases."
     },
     {
       "id": "GHSA-5p2g-fcmc-qvqq",
       "package": "image-size",
       "severity": "high",
       "added": "2026-08-10",
-      "expires": "2026-11-10",
-      "justification": "DoS via infinite loops in the JXL and HEIF parsers. Same exposure analysis as GHSA-w3rx-r6r6-pgpr: build-time-only transitive dependency of the Expo/metro bundler, no runtime surface, inputs are repo-controlled assets, and no fixed version exists upstream yet. Re-evaluate at expiry."
-    },
-    {
-      "id": "GHSA-vfj7-8cjw-p6xm",
-      "package": "braces",
-      "severity": "high",
-      "added": "2026-10-03",
-      "expires": "2026-11-10",
-      "justification": "Stack-exhaustion DoS via deeply nested brace patterns. braces@3.0.3 is the latest published release and the advisory range is '<=3.0.3' — no fixed version exists (every micromatch 4.x release still depends on braces ^3.0.3). Reachable ONLY through micromatch in jest-haste-map/metro-file-map/@jest/transform — Expo/metro/jest build-time tooling that runs in CI/EAS on repo-controlled source, never in the shipped PWA/API/mobile runtime and never on untrusted input. Re-evaluate at expiry or when a patched braces/micromatch releases."
-    },
-    {
-      "id": "GHSA-86w9-cpqp-85rv",
-      "package": "node-forge",
-      "severity": "high",
-      "added": "2026-10-03",
-      "expires": "2026-11-10",
-      "justification": "RSA PKCS#1 v1.5 signature verification accepts extra nested DigestAlgorithm elements. node-forge@1.4.0 is the latest published release and the advisory range is '<=1.4.0' — no fixed version exists. Reachable ONLY through @expo/cli and @expo/code-signing-certificates during mobile app-bundle code-signing at build time inside CI/EAS; it never ships in the PWA/API/mobile runtime and never verifies untrusted signatures in our services (API uses jose). Re-evaluate at expiry or when a patched node-forge releases."
+      "expires": "2027-03-31",
+      "justification": "DoS via infinite loops in the JXL and HEIF parsers. Same exposure analysis as GHSA-w3rx-r6r6-pgpr: build-time-only transitive dependency of the Expo/metro bundler, no runtime surface, repo-controlled inputs; fixes are 2.x-only and require node >=22 while metro pins ^1.0.2, so no compatible fix exists on node 20. Re-evaluate at expiry."
     }
   ]
 }
