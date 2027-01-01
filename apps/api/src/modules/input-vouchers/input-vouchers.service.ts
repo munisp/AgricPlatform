@@ -1048,18 +1048,10 @@ export class InputVouchersService {
     // surfaces as a 409 — the voucher pays out each part exactly once.
     const newRedeemedKobo = (voucher.redeemedAmountKobo ?? 0) + partAmountKobo;
     const fullyRedeemed = newRedeemedKobo >= voucher.amountKobo;
-    const redeemed = await this.vouchers.updateExpected(
-      id,
-      {
-        status: fullyRedeemed ? 'REDEEMED' : 'PARTIALLY_REDEEMED',
-        redeemedAmountKobo: newRedeemedKobo,
-        pendingAmountKobo: undefined,
-        ...(fullyRedeemed ? { redeemedAt: new Date().toISOString() } : {}),
-        ledgerEntryId: redemption.ledgerEntryId
-      },
-      { status: 'REDEEMING' }
-    );
-    await this.events.publish(
+    // Wave AG5: the finalize CAS and its event commit in one transaction on
+    // pg — a crash can no longer lose inputvouchers.voucher.redeemed after
+    // the voucher flips terminal.
+    const event = this.events.build(
       'inputvouchers.voucher.redeemed',
       {
         voucherId: voucher.id,
@@ -1073,6 +1065,23 @@ export class InputVouchersService {
       },
       actor.id
     );
+    const redeemed = await this.vouchers.updateExpected(
+      id,
+      {
+        status: fullyRedeemed ? 'REDEEMED' : 'PARTIALLY_REDEEMED',
+        redeemedAmountKobo: newRedeemedKobo,
+        pendingAmountKobo: undefined,
+        ...(fullyRedeemed ? { redeemedAt: new Date().toISOString() } : {}),
+        ledgerEntryId: redemption.ledgerEntryId
+      },
+      { status: 'REDEEMING' },
+      event
+    );
+    if (this.vouchers.transactionalOutbox) {
+      this.events.emit(event);
+    } else {
+      await this.events.persist(event);
+    }
     await this.audit?.record({
       actorId: actor.id,
       action: 'inputvouchers.voucher.redeemed',
