@@ -553,10 +553,12 @@ import {
 // Wave FARMS: farms & crop-production persistence (additive).
 import {
   CROP_PLANTING_REPOSITORY,
+  FARM_ACTIVITY_REPOSITORY,
   FARM_EXPENSE_ALLOCATION_REPOSITORY,
   FARM_EXPENSE_REPOSITORY,
   FARM_PLOT_REPOSITORY,
-  HARVEST_RECORD_REPOSITORY
+  HARVEST_RECORD_REPOSITORY,
+  TRIAL_OBSERVATION_REPOSITORY
 } from './persistence.tokens.js';
 import {
   createInMemoryCropPlantingRepository,
@@ -572,6 +574,11 @@ import {
   createPgFarmPlotRepository,
   createPgHarvestRecordRepository
 } from './repositories/farms.pg-repository.js';
+// Wave AG4: farm activity log + field trial observations (additive).
+import { createInMemoryFarmActivityRepository } from './repositories/farm-activity.repository.js';
+import { createPgFarmActivityRepository } from './repositories/farm-activity.pg-repository.js';
+import { createInMemoryTrialObservationRepository } from './repositories/trial-observation.repository.js';
+import { createPgTrialObservationRepository } from './repositories/trial-observation.pg-repository.js';
 // Wave AGENTS: field-agent (enumerator) persistence (additive).
 import {
   AGENT_ACTIVITY_LOG_REPOSITORY,
@@ -1761,6 +1768,21 @@ import { createPgDdsPackageRepository } from './repositories/dds-package.pg-repo
           : createInMemoryFarmExpenseAllocationRepository(),
       inject: [PG_POOL]
     },
+    // Wave AG4: farm activity log + field trial observations (additive).
+    {
+      provide: FARM_ACTIVITY_REPOSITORY,
+      useFactory: (pool: pg.Pool | null) =>
+        pool ? createPgFarmActivityRepository(pool) : createInMemoryFarmActivityRepository(),
+      inject: [PG_POOL]
+    },
+    {
+      provide: TRIAL_OBSERVATION_REPOSITORY,
+      useFactory: (pool: pg.Pool | null) =>
+        pool
+          ? createPgTrialObservationRepository(pool)
+          : createInMemoryTrialObservationRepository(),
+      inject: [PG_POOL]
+    },
     // Wave AGENTS: field-agent (enumerator) providers (additive).
     {
       provide: AGENT_ASSIGNMENT_REPOSITORY,
@@ -2404,6 +2426,8 @@ import { createPgDdsPackageRepository } from './repositories/dds-package.pg-repo
     CROP_PLANTING_REPOSITORY,
     HARVEST_RECORD_REPOSITORY,
     FARM_EXPENSE_REPOSITORY,
+    FARM_ACTIVITY_REPOSITORY,
+    TRIAL_OBSERVATION_REPOSITORY,
     AGENT_ASSIGNMENT_REPOSITORY,
     AGENT_ACTIVITY_LOG_REPOSITORY,
     H3_INDEX_REPOSITORY,
