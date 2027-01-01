@@ -52,6 +52,9 @@ import {
   assertValidActivity,
   type CreateActivityInput
 } from './farm-activities.js';
+// Wave AG12 F2: geodesic boundary area audit (declared vs walked size —
+// the subsidy/credit anti-fraud signal). Pure math lives in the geo module.
+import { auditBoundary, type BoundaryAudit } from '../geo/area.js';
 import type { EntityVersionBump, EntityVersionRepository } from '../../database/repositories/sync.repository.js';
 import type { SyncVersioningService } from '../sync/sync-versioning.service.js';
 import { SyncVersionConflictError, type SyncPushItem } from '../sync/sync.types.js';
@@ -659,6 +662,28 @@ export class FarmsService {
   async listPlantings(actor: User | null, plotId: string): Promise<CropPlanting[]> {
     await this.assertPlotAccess(actor, plotId);
     return this.plantings.find({ plotId });
+  }
+
+  /**
+   * Wave AG12 F2 — boundary area audit for a plot (owner or admin via the
+   * standard access check). Compares the WALKED GeoJSON boundary against
+   * the DECLARED hectares: declared size drives input-voucher and credit
+   * entitlements, so a large discrepancy is a review signal. The verdict
+   * is never an accusation — GPS drift, unclosed rings and plot-shape
+   * oddities all legitimately move the number, and the quality block +
+   * notes say which.
+   */
+  async auditPlotBoundary(
+    actor: User | null,
+    plotId: string
+  ): Promise<BoundaryAudit & { plotId: string }> {
+    const plot = await this.assertPlotAccess(actor, plotId);
+    const audit = auditBoundary({
+      boundaryGeojson: plot.boundaryGeojson,
+      declaredHectares: plot.sizeHectares,
+      centroid: { lat: plot.centroidLat, lng: plot.centroidLong }
+    });
+    return { ...audit, plotId };
   }
 
   /** Owner-or-admin status transition following PLANTING_STATUS_TRANSITIONS. */
