@@ -359,6 +359,16 @@ export class FarmsController {
     return { data: await this.farms.getPlot(actor, id) };
   }
 
+  @Get('plots/:id/boundary-audit')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Boundary area audit (owner or admin): walked GeoJSON boundary vs declared hectares, with quality checks and a review verdict'
+  })
+  async auditPlotBoundary(@Param('id') id: string, @CurrentUser() actor: User | null) {
+    return { data: await this.farms.auditPlotBoundary(actor, id) };
+  }
+
   @Patch('plots/:id')
   @Authenticated()
   @ApiOperation({
