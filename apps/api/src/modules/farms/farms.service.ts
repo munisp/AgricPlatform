@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import type {
   CropPlanting,
+  FarmActivity,
   FarmExpense,
   FarmExpenseAllocation,
   FarmPlot,
@@ -32,6 +33,7 @@ import { DomainEventsService } from '../../core/domain-events.service.js';
 import {
   CROP_PLANTING_REPOSITORY,
   ENTITY_VERSION_REPOSITORY,
+  FARM_ACTIVITY_REPOSITORY,
   FARM_EXPENSE_ALLOCATION_REPOSITORY,
   FARM_EXPENSE_REPOSITORY,
   FARM_PLOT_REPOSITORY,
@@ -45,12 +47,19 @@ import type {
   FarmPlotRepository,
   HarvestRecordRepository
 } from '../../database/repositories/farms.repository.js';
+import type { FarmActivityRepository } from '../../database/repositories/farm-activity.repository.js';
+import {
+  assertValidActivity,
+  type CreateActivityInput
+} from './farm-activities.js';
 import type { EntityVersionBump, EntityVersionRepository } from '../../database/repositories/sync.repository.js';
 import type { SyncVersioningService } from '../sync/sync-versioning.service.js';
 import { SyncVersionConflictError, type SyncPushItem } from '../sync/sync.types.js';
 
 /** Sync protocol entity key for farm plots (docs/sync-protocol.md §2). */
 export const SYNC_ENTITY_FARM_PLOT = 'farm_plot';
+/** Sync protocol entity key for the farm activity log (wave AG4, pull-only). */
+export const SYNC_ENTITY_FARM_ACTIVITY = 'farm_activity';
 
 export interface CreatePlotInput {
   name: string;
@@ -214,7 +223,12 @@ export class FarmsService {
     // repo wired fails closed.
     @Optional()
     @Inject(FARM_EXPENSE_ALLOCATION_REPOSITORY)
-    private readonly expenseAllocations?: FarmExpenseAllocationRepository
+    private readonly expenseAllocations?: FarmExpenseAllocationRepository,
+    // Wave AG4: farm activity log (migration 128). Optional so bare unit
+    // constructions keep working; activity calls fail closed without it.
+    @Optional()
+    @Inject(FARM_ACTIVITY_REPOSITORY)
+    private readonly activities?: FarmActivityRepository
   ) {}
 
   private assertValidPlot(input: CreatePlotInput | UpdatePlotInput): void {
@@ -1003,5 +1017,97 @@ export class FarmsService {
         .sort((a, b) => a.crop.localeCompare(b.crop)),
       totalExpensesKobo
     };
+  }
+
+  /* ------------------------- activities (wave AG4) ---------------------- */
+
+  private activityStore(): FarmActivityRepository {
+    if (!this.activities) {
+      throw new BadRequestException('farm activity log is not configured in this deployment');
+    }
+    return this.activities;
+  }
+
+  /**
+   * Log a farm activity. Idempotent on a client-supplied id: an offline
+   * queue replay with the same id returns the original record instead of
+   * duplicating it (the GAP-H11 body-builder pattern, server side).
+   */
+  async recordActivity(
+    actor: User | null,
+    plotId: string,
+    input: CreateActivityInput
+  ): Promise<{ activity: FarmActivity; replayed: boolean }> {
+    const owner = requireActor(actor);
+    const store = this.activityStore();
+    assertValidActivity(input);
+    await this.assertPlotAccess(owner, plotId);
+    if (input.plantingId) {
+      const planting = await this.plantings.getById(input.plantingId);
+      if (planting.plotId !== plotId) {
+        throw new BadRequestException(
+          `planting '${input.plantingId}' does not belong to plot '${plotId}'`
+        );
+      }
+    }
+    if (input.id) {
+      const existing = await store.findById(input.id);
+      if (existing) {
+        if (existing.plotId !== plotId) {
+          throw new ConflictException(
+            `activity id '${input.id}' already exists on a different plot`
+          );
+        }
+        return { activity: existing, replayed: true };
+      }
+    }
+    const now = new Date().toISOString();
+    const activity: FarmActivity = {
+      id: input.id ?? newId('act'),
+      plotId,
+      plantingId: input.plantingId,
+      type: input.type,
+      activityDate: new Date(input.activityDate).toISOString(),
+      materials: input.materials ?? [],
+      notes: input.notes,
+      source: input.source ?? 'manual',
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+      clientId: input.clientId
+    };
+    const created = await store.create(activity);
+    await this.audit.record({
+      actorId: owner.id,
+      action: 'farms.activity_recorded',
+      entityType: 'farm_activity',
+      entityId: created.id,
+      metadata: { plotId, type: created.type, source: created.source }
+    });
+    await this.events.publish(
+      'farms.activity.recorded',
+      { activityId: created.id, plotId, type: created.type, source: created.source },
+      owner.id
+    );
+    // Pull-only sync entity: REST writes must still be sync-visible.
+    await this.syncVersioning?.recordChange({
+      entity: SYNC_ENTITY_FARM_ACTIVITY,
+      entityId: created.id,
+      ownerId: owner.id,
+      actorId: owner.id
+    });
+    return { activity: created, replayed: false };
+  }
+
+  /** List activities on a plot the actor may see (owner or admin). */
+  async listActivities(
+    actor: User | null,
+    plotId: string,
+    filter: { plantingId?: string; type?: FarmActivity['type'] } = {}
+  ): Promise<FarmActivity[]> {
+    const owner = requireActor(actor);
+    await this.assertPlotAccess(owner, plotId);
+    const rows = await this.activityStore().find({ plotId, ...filter });
+    return rows.sort((a, b) => a.activityDate.localeCompare(b.activityDate));
   }
 }
