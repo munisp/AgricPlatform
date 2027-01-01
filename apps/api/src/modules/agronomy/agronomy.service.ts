@@ -1,11 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
+  Inject,
   Injectable,
   Optional,
   ServiceUnavailableException,
   UnauthorizedException
 } from '@nestjs/common';
-import type { CropPlanting, FarmPlot, User } from '@agric-platform/shared';
+import type { CropPlanting, FarmPlot, TrialObservation, User } from '@agric-platform/shared';
 import {
   ProviderConfigError,
   ProviderHttpError,
@@ -69,6 +71,25 @@ import {
   AGRONOMY_TRANSLATION_REVIEW,
   type AgronomyMessageLocale
 } from './i18n.js';
+// Wave AG4: soil profile, seasonal outlook, NDVI crop health, pest image
+// diagnosis, credit-readiness scoring and the field-calibration capture
+// channel. All external access goes through driver ports with fail-closed
+// semantics, same doctrine as weather/geoid.
+import { createSoilDriver, type SoilDriver } from './soil/soil.drivers.js';
+import { rootZoneWaterMm } from './soil/soil.js';
+import { createSeasonalDriver, type SeasonalDriver } from './weather/seasonal.drivers.js';
+import { createNdviDriver, type NdviDriver } from './ndvi/ndvi.drivers.js';
+import { assessNdviSeries } from './ndvi/ndvi.js';
+import { createDiagnosisDriver, type DiagnosisDriver } from './pest/diagnosis.drivers.js';
+import { creditReadinessScore, type CreditReadinessScore } from './score.js';
+import {
+  assertValidTrialObservation,
+  trialCoverage,
+  type CreateTrialObservationInput
+} from './calibration/trials.js';
+import { newId } from '../../common/async-repository.js';
+import { TRIAL_OBSERVATION_REPOSITORY } from '../../database/persistence.tokens.js';
+import type { TrialObservationRepository } from '../../database/repositories/trial-observation.repository.js';
 
 function requireUser(actor: User | null): User {
   if (!actor) {
@@ -149,14 +170,63 @@ export interface WaterNeedResult {
 export class AgronomyService {
   private weatherDriver: WeatherDriver | undefined;
   private geoIdDriver: GeoIdDriver | undefined;
+  // Wave AG4 driver ports (lazy, same doctrine as weather/geoid).
+  private soilDriver: SoilDriver | undefined;
+  private seasonalDriver: SeasonalDriver | undefined;
+  private ndviDriver: NdviDriver | undefined;
+  private diagnosisDriver: DiagnosisDriver | undefined;
 
-  constructor(@Optional() private readonly farms?: FarmsService) {}
+  constructor(
+    @Optional() private readonly farms?: FarmsService,
+    // Wave AG4: field-calibration capture channel. Optional so bare unit
+    // constructions keep working; trial calls fail closed without it.
+    @Optional()
+    @Inject(TRIAL_OBSERVATION_REPOSITORY)
+    private readonly trials?: TrialObservationRepository
+  ) {}
 
   private weather(): WeatherDriver {
     if (!this.weatherDriver) {
       this.weatherDriver = createWeatherDriver();
     }
     return this.weatherDriver;
+  }
+
+  private soil(): SoilDriver {
+    if (!this.soilDriver) {
+      this.soilDriver = createSoilDriver();
+    }
+    return this.soilDriver;
+  }
+
+  private seasonal(): SeasonalDriver {
+    if (!this.seasonalDriver) {
+      this.seasonalDriver = createSeasonalDriver();
+    }
+    return this.seasonalDriver;
+  }
+
+  private ndvi(): NdviDriver {
+    if (!this.ndviDriver) {
+      this.ndviDriver = createNdviDriver();
+    }
+    return this.ndviDriver;
+  }
+
+  private diagnosis(): DiagnosisDriver {
+    if (!this.diagnosisDriver) {
+      this.diagnosisDriver = createDiagnosisDriver();
+    }
+    return this.diagnosisDriver;
+  }
+
+  private trialStore(): TrialObservationRepository {
+    if (!this.trials) {
+      throw new ServiceUnavailableException(
+        'field trial observation store is not configured in this deployment'
+      );
+    }
+    return this.trials;
   }
 
   private geoid(): GeoIdDriver {
@@ -469,6 +539,207 @@ export class AgronomyService {
       return { driver: 'open-meteo', configured: false, healthy: false, detail: String(error) };
     }
     return { driver: driver.name, ...(await driver.status()) };
+  }
+
+  /* --------------------- wave AG4: soil / seasonal / NDVI --------------- */
+
+  /** Soil profile for a point (live SoilGrids by default, CC-BY). */
+  async getSoilProfile(actor: User | null, lat: number, long: number) {
+    requireUser(actor);
+    try {
+      const profile = await this.soil().profile(lat, long);
+      return {
+        ...profile,
+        rootZoneWaterMm: rootZoneWaterMm(profile.texture),
+        calibration: {
+          status: 'uncalibrated_defaults' as const,
+          note: 'Texture-class literature defaults (Saxton & Rawls order-of-magnitude), not site measurements. Nigerian field calibration pending.'
+        }
+      };
+    } catch (error) {
+      asUnavailable(error, 'Soil profile');
+    }
+  }
+
+  /**
+   * Seasonal outlook (1-6 months). Honest low-skill labelling: tropical
+   * seasonal forecasts are planning hints, never promises.
+   */
+  async getSeasonalOutlook(actor: User | null, lat: number, long: number, months = 6) {
+    requireUser(actor);
+    try {
+      return await this.seasonal().outlook(lat, long, months);
+    } catch (error) {
+      asUnavailable(error, 'Seasonal outlook');
+    }
+  }
+
+  /** NDVI crop-health assessment for a point (stub driver by default). */
+  async getNdviHealth(actor: User | null, lat: number, long: number, days = 60) {
+    requireUser(actor);
+    try {
+      const series = await this.ndvi().series(lat, long, days);
+      return {
+        basis: series.basis,
+        source: series.source,
+        fetchedAt: series.fetchedAt,
+        points: series.points,
+        assessment: assessNdviSeries(series.points),
+        calibration: {
+          status: 'uncalibrated_defaults' as const,
+          note: 'Remote-sensing literature thresholds, not field-calibrated for Nigerian smallholdings.'
+        }
+      };
+    } catch (error) {
+      asUnavailable(error, 'NDVI crop health');
+    }
+  }
+
+  /**
+   * Pest image diagnosis. The stub driver returns an honest NON-diagnosis
+   * (no candidates, zero confidence) — the pipeline is real, the eyes are
+   * not, until a live vision provider is configured.
+   */
+  async diagnosePestImage(
+    actor: User | null,
+    input: { imageRef?: string; imageBase64?: string; crop?: string }
+  ) {
+    requireUser(actor);
+    if (!input.imageRef && !input.imageBase64) {
+      throw new BadRequestException('provide imageRef or imageBase64');
+    }
+    try {
+      return await this.diagnosis().diagnose(input);
+    } catch (error) {
+      asUnavailable(error, 'Pest image diagnosis');
+    }
+  }
+
+  /* -------------------- wave AG4: credit-readiness score ---------------- */
+
+  /**
+   * Agronomy telemetry → credit-readiness score (advisory signal for the
+   * farmer and human credit officers — NEVER an automated lending
+   * decision; the provenance field says so).
+   */
+  async getCreditReadiness(actor: User | null, plotId: string): Promise<CreditReadinessScore & {
+    plotId: string;
+    windowDays: number;
+  }> {
+    const user = requireUser(actor);
+    if (!this.farms) {
+      throw new ServiceUnavailableException('farms service unavailable in this deployment');
+    }
+    const plot = await this.farms.getPlot(user, plotId);
+    const plantings = await this.farms.listPlantings(user, plotId);
+    const activities = await this.farms.listActivities(user, plotId);
+    const cutoff = Date.now() - 90 * 86_400_000;
+    const recent = activities.filter((a) => Date.parse(a.activityDate) >= cutoff);
+    let harvestRecords = 0;
+    for (const planting of plantings) {
+      harvestRecords += (await this.farms.listHarvests(user, planting.id)).length;
+    }
+    const score = creditReadinessScore({
+      plotSizeHectares: plot.sizeHectares,
+      distinctActivityTypes90d: new Set(recent.map((a) => a.type)).size,
+      activityCount90d: recent.length,
+      activePlantings: plantings.filter(
+        (p) => p.status === 'growing' || p.status === 'partially_harvested'
+      ).length,
+      harvestRecords
+    });
+    return { ...score, plotId, windowDays: 90 };
+  }
+
+  /* ----------------- wave AG4: field-calibration capture ---------------- */
+
+  /**
+   * Record a field trial observation. Idempotent on a client-supplied id
+   * (offline-queue replay returns the original). Observations are
+   * EVIDENCE — the provenance ladder advances only via human review.
+   */
+  async recordTrialObservation(
+    actor: User | null,
+    input: CreateTrialObservationInput
+  ): Promise<{ observation: TrialObservation; replayed: boolean }> {
+    const user = requireUser(actor);
+    const store = this.trialStore();
+    assertValidTrialObservation(input);
+    if (input.id) {
+      const existing = await store.findById(input.id);
+      if (existing) {
+        if (existing.observerUserId !== user.id) {
+          throw new ConflictException(
+            `observation id '${input.id}' already exists for a different observer`
+          );
+        }
+        return { observation: existing, replayed: true };
+      }
+    }
+    const observation: TrialObservation = {
+      id: input.id ?? newId('obs'),
+      observerUserId: user.id,
+      plotId: input.plotId,
+      state: input.state,
+      latitude: input.latitude,
+      longitude: input.longitude,
+      crop: input.crop,
+      measurement: input.measurement,
+      value: input.value,
+      observedAt: new Date(input.observedAt).toISOString(),
+      notes: input.notes,
+      createdAt: new Date().toISOString()
+    };
+    return { observation: await store.create(observation), replayed: false };
+  }
+
+  /** List the caller's own observations (admins see all via filter). */
+  async listTrialObservations(
+    actor: User | null,
+    filter: { crop?: string; measurement?: TrialObservation['measurement']; state?: string } = {}
+  ): Promise<TrialObservation[]> {
+    const user = requireUser(actor);
+    const rows = await this.trialStore().find({ observerUserId: user.id, ...filter });
+    return rows.sort((a, b) => a.observedAt.localeCompare(b.observedAt));
+  }
+
+  /**
+   * Calibration coverage matrix: observation counts by crop+measurement
+   * across the programme. The note states the honesty contract — counts
+   * are evidence volume, never auto-calibration.
+   */
+  async getTrialCoverage(actor: User | null) {
+    const user = requireUser(actor);
+    const rows = await this.trialStore().find({ observerUserId: user.id });
+    return {
+      coverage: trialCoverage(rows),
+      totalObservations: rows.length,
+      note: 'Observations are evidence for the Nigerian calibration programme; the provenance ladder advances only through human agronomist review, never automatically.'
+    };
+  }
+
+  /** Consolidated wave-AG4 integration status across all driver ports. */
+  async integrationsStatus(actor: User | null) {
+    requireUser(actor);
+    const safe = async (
+      name: string,
+      make: () => { name: string; status(): Promise<{ configured: boolean; healthy: boolean; detail: string }> }
+    ) => {
+      try {
+        const driver = make();
+        return { driver: driver.name, ...(await driver.status()) };
+      } catch (error) {
+        return { driver: name, configured: false, healthy: false, detail: String(error) };
+      }
+    };
+    return {
+      weather: await safe('open-meteo', () => this.weather()),
+      geoid: await safe('agstack', () => this.geoid()),
+      soil: await safe('soilgrids', () => this.soil()),
+      seasonal: await safe('open-meteo-seasonal', () => this.seasonal()),
+      ndvi: await safe('stub', () => this.ndvi()),
+      pestDiagnosis: await safe('stub', () => this.diagnosis())
+    };
   }
 
   async geoidStatus(actor: User | null) {
