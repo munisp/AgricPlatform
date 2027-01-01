@@ -1,5 +1,14 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import type pg from 'pg';
-import type { EscrowPayout, EscrowRecord, Invoice, Shipment } from '@agric-platform/shared';
+import type {
+  EscrowPayout,
+  EscrowRecord,
+  EscrowStatus,
+  Invoice,
+  LedgerJournalEntry,
+  Shipment
+} from '@agric-platform/shared';
+import type { DomainEvent } from '../../core/domain-events.service.js';
 import {
   composeWhere,
   eq,
@@ -8,7 +17,11 @@ import {
 } from '../pg/pg-repository.base.js';
 import { escrowPayoutMapper, escrowRecordMapper } from '../pg/escrow.mapper.js';
 import { invoiceMapper, shipmentMapper } from '../pg/row-mappers.js';
-import type { EscrowCriteria, EscrowRepository } from './escrow.repository.js';
+import { postLedgerEntryTx } from './ledger.pg-repository.js';
+import type {
+  AtomicEscrowCompletionRepository,
+  EscrowCriteria
+} from './escrow.repository.js';
 import type { InvoiceCriteria, InvoiceRepository } from './invoice.repository.js';
 import type { EscrowPayoutCriteria, EscrowPayoutRepository } from './payout.repository.js';
 import type { ShipmentCriteria, ShipmentRepository } from './shipment.repository.js';
@@ -27,7 +40,7 @@ export function escrowCriteriaSql(criteria: EscrowCriteria): WhereClause {
 
 export class PgEscrowRepository
   extends PgRepositoryBase<EscrowRecord, EscrowCriteria>
-  implements EscrowRepository
+  implements AtomicEscrowCompletionRepository
 {
   constructor(pool: pg.Pool) {
     super(pool, {
@@ -36,6 +49,48 @@ export class PgEscrowRepository
       // columns from migration 045 to the base escrowMapper.
       mapper: escrowRecordMapper,
       criteria: escrowCriteriaSql
+    });
+  }
+
+  /**
+   * Wave AG5 (funds atomicity): terminal money-out status CAS + settlement
+   * ledger leg + outbox event in ONE transaction. Either everything commits
+   * or the escrow stays in its pending (releasing/refunding) state and the
+   * transition is retried — the legacy window where a terminal escrow had
+   * no settlement leg (holds-liability invariant falsified until the replay
+   * repaired it) is eliminated. The leg's idempotency key makes a retried
+   * posting after a commit impossible: the CAS fails first (status moved).
+   */
+  async completeWithLedgerLeg(input: {
+    id: string;
+    status: 'released' | 'refunded';
+    expectedStatus: EscrowStatus;
+    resolvedAt: string;
+    entry: LedgerJournalEntry;
+    event: DomainEvent;
+  }): Promise<EscrowRecord> {
+    return this.withTransaction(async (client) => {
+      const updated = await client.query(
+        `UPDATE marketplace.escrow_records
+            SET status = $2, resolved_at = $3
+          WHERE id = $1 AND status = $4
+          RETURNING ${escrowRecordMapper.columns.join(', ')}`,
+        [input.id, input.status, input.resolvedAt, input.expectedStatus]
+      );
+      if (!updated.rows[0]) {
+        const current = await client.query(
+          'SELECT status FROM marketplace.escrow_records WHERE id = $1',
+          [input.id]
+        );
+        if (!current.rows[0]) {
+          throw new NotFoundException(`Resource with id '${input.id}' not found`);
+        }
+        throw new ConflictException(
+          `Concurrent state change on marketplace.escrow_records row '${input.id}'; re-read and retry the operation`
+        );
+      }
+      await postLedgerEntryTx(client, input.entry, undefined, input.event);
+      return escrowRecordMapper.fromRow(updated.rows[0]);
     });
   }
 
