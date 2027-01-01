@@ -325,9 +325,36 @@ import { createPgBridgeSyncStateRepository } from './repositories/bridge-sync-st
 import { createInMemoryUssdSessionRepository } from './repositories/ussd-session.repository.js';
 import { createPgUssdSessionRepository } from './repositories/ussd-session.pg-repository.js';
 import { createInMemoryPinProfileRepository } from './repositories/pin-profile.repository.js';
+import { createInMemoryPushDeviceRepository } from './repositories/push-device.repository.js';
+import { createPgPushDeviceRepository } from './repositories/push-device.pg-repository.js';
 import { createPgPinProfileRepository } from './repositories/pin-profile.pg-repository.js';
+// Wave AG6 innovations I1/I3/I4: mesh reports, benchmarks, bulk-buy.
+import { createInMemoryPestMeshReportRepository } from './repositories/pest-mesh.repository.js';
+import { createPgPestMeshReportRepository } from './repositories/pest-mesh.pg-repository.js';
 import {
+  createInMemoryBenchmarkHarvestRepository,
+  createInMemoryBenchmarkSnapshotRepository
+} from './repositories/benchmark.repository.js';
+import {
+  createPgBenchmarkHarvestRepository,
+  createPgBenchmarkSnapshotRepository
+} from './repositories/benchmark.pg-repository.js';
+import {
+  createInMemoryBulkBuyPledgeRepository,
+  createInMemoryBulkBuyPoolRepository
+} from './repositories/bulk-buy.repository.js';
+import {
+  createPgBulkBuyPledgeRepository,
+  createPgBulkBuyPoolRepository
+} from './repositories/bulk-buy.pg-repository.js';
+import {
+  BENCHMARK_HARVEST_REPOSITORY,
+  BENCHMARK_SNAPSHOT_REPOSITORY,
+  BULK_BUY_PLEDGE_REPOSITORY,
+  BULK_BUY_POOL_REPOSITORY,
+  PEST_MESH_REPORT_REPOSITORY,
   PIN_PROFILE_REPOSITORY,
+  PUSH_DEVICE_REPOSITORY,
   USSD_SESSION_REPOSITORY
 } from './persistence.tokens.js';
 // Wave P5d: partner API persistence (additive).
@@ -1400,6 +1427,49 @@ import { createPgDdsPackageRepository } from './repositories/dds-package.pg-repo
         pool ? createPgPinProfileRepository(pool) : createInMemoryPinProfileRepository(),
       inject: [PG_POOL]
     },
+    {
+      provide: PUSH_DEVICE_REPOSITORY,
+      useFactory: (pool: pg.Pool | null) =>
+        pool ? createPgPushDeviceRepository(pool) : createInMemoryPushDeviceRepository(),
+      inject: [PG_POOL]
+    },
+    // Wave AG6 innovation I1: pest outbreak mesh.
+    {
+      provide: PEST_MESH_REPORT_REPOSITORY,
+      useFactory: (pool: pg.Pool | null) =>
+        pool ? createPgPestMeshReportRepository(pool) : createInMemoryPestMeshReportRepository(),
+      inject: [PG_POOL]
+    },
+    // Wave AG6 innovation I3: village benchmark.
+    {
+      provide: BENCHMARK_HARVEST_REPOSITORY,
+      useFactory: (pool: pg.Pool | null) =>
+        pool
+          ? createPgBenchmarkHarvestRepository(pool)
+          : createInMemoryBenchmarkHarvestRepository(),
+      inject: [PG_POOL]
+    },
+    {
+      provide: BENCHMARK_SNAPSHOT_REPOSITORY,
+      useFactory: (pool: pg.Pool | null) =>
+        pool
+          ? createPgBenchmarkSnapshotRepository(pool)
+          : createInMemoryBenchmarkSnapshotRepository(),
+      inject: [PG_POOL]
+    },
+    // Wave AG6 innovation I4: group bulk-buy pools.
+    {
+      provide: BULK_BUY_POOL_REPOSITORY,
+      useFactory: (pool: pg.Pool | null) =>
+        pool ? createPgBulkBuyPoolRepository(pool) : createInMemoryBulkBuyPoolRepository(),
+      inject: [PG_POOL]
+    },
+    {
+      provide: BULK_BUY_PLEDGE_REPOSITORY,
+      useFactory: (pool: pg.Pool | null) =>
+        pool ? createPgBulkBuyPledgeRepository(pool) : createInMemoryBulkBuyPledgeRepository(),
+      inject: [PG_POOL]
+    },
     // Wave P5c: recommendation feedback events.
     {
       provide: RECOMMENDATION_FEEDBACK_REPOSITORY,
@@ -2381,6 +2451,12 @@ import { createPgDdsPackageRepository } from './repositories/dds-package.pg-repo
     WEBHOOK_DEDUPE_STORE,
     USSD_SESSION_REPOSITORY,
     PIN_PROFILE_REPOSITORY,
+    PUSH_DEVICE_REPOSITORY,
+    PEST_MESH_REPORT_REPOSITORY,
+    BENCHMARK_HARVEST_REPOSITORY,
+    BENCHMARK_SNAPSHOT_REPOSITORY,
+    BULK_BUY_POOL_REPOSITORY,
+    BULK_BUY_PLEDGE_REPOSITORY,
     RECOMMENDATION_FEEDBACK_REPOSITORY,
     ANALYTICS_MART_REPOSITORY,
     PARTNER_CLIENT_REPOSITORY,
