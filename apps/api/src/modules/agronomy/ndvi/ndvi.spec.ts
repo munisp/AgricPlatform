@@ -41,7 +41,9 @@ describe('StubNdviDriver', () => {
     const driver = new StubNdviDriver();
     const a = await driver.series(6.52, 3.37, 60);
     const b = await driver.series(6.52, 3.37, 60);
-    expect(a).toEqual(b);
+    // fetchedAt is a wall-clock stamp — the determinism contract covers the
+    // series data, not the clock (same 1ms-straddle doctrine as soil.spec).
+    expect({ ...a, fetchedAt: '' }).toEqual({ ...b, fetchedAt: '' });
     expect(a.basis).toBe('stub');
     expect(a.source).toBe('simulated-fixture');
     expect(a.points.length).toBe(12);
