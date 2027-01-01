@@ -658,7 +658,9 @@ import {
   createInMemoryCreditRepaymentRepository,
   createInMemoryCreditRestructureRepository,
   createInMemoryCreditSavingsAccountRepository,
-  createInMemoryCreditSavingsTransactionRepository
+  createInMemoryCreditSavingsTransactionRepository,
+  type CreditRepaymentRepository,
+  type InMemoryCreditRepaymentRepository
 } from './repositories/credit-suite.repository.js';
 import {
   createPgCreditCollateralRepository,
@@ -1942,11 +1944,19 @@ import { createPgDdsPackageRepository } from './repositories/dds-package.pg-repo
       inject: [PG_POOL]
     },
     // SeasonSync (innovation wave 27, additive): pinned seasonal schedules.
+    // Wave AG5: the in-memory implementation shares the repayment store so
+    // the atomic accept+calendar-swap guards against the same rows the
+    // credit service reads.
     {
       provide: SEASONAL_SCHEDULE_REPOSITORY,
-      useFactory: (pool: pg.Pool | null) =>
-        pool ? createPgSeasonalScheduleRepository(pool) : createInMemorySeasonalScheduleRepository(),
-      inject: [PG_POOL]
+      useFactory: (pool: pg.Pool | null, repayments: CreditRepaymentRepository) =>
+        pool
+          ? createPgSeasonalScheduleRepository(pool)
+          : createInMemorySeasonalScheduleRepository(
+              [],
+              repayments as InMemoryCreditRepaymentRepository
+            ),
+      inject: [PG_POOL, CREDIT_REPAYMENT_REPOSITORY]
     },
     // Stage-27 Innovation 14 (additive): cooperative scores (append-only).
     {
