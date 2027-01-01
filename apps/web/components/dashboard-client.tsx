@@ -155,6 +155,9 @@ export function RoleDashboard() {
           </span>
           {quickActions.map((action) => (
             <Link key={action.href} href={action.href} className="chip">
+              <span className="nav-emoji" aria-hidden="true">
+                {action.icon}
+              </span>
               {t(action.labelKey)}
             </Link>
           ))}
