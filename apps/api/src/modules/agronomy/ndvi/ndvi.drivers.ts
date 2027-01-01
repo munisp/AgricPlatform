@@ -15,6 +15,7 @@ import {
   ProviderRequestError
 } from '../../integrations/drivers/http.js';
 import type { NdviPoint } from './ndvi.js';
+import { SentinelHubNdviDriver, SENTINEL_HUB_DEFAULT_BASE_URL } from './ndvi.sentinelhub.js';
 
 export const NDVI_TIMEOUT_MS = 8_000;
 /** Retries after the first attempt (3 attempts total) on 5xx/network. */
@@ -190,5 +191,22 @@ export function createNdviDriver(env: NodeJS.ProcessEnv = process.env): NdviDriv
     }
     return new LiveNdviDriver(baseUrl, apiKey);
   }
-  throw new ProviderConfigError('ndvi', ['AGRONOMY_NDVI_DRIVER (stub|live)']);
+  // Wave AG7: concrete Sentinel Hub adapter — no shim needed, just the
+  // operator's OAuth client credentials from the Copernicus dashboard.
+  if (flag === 'sentinel-hub') {
+    const clientId = env.SENTINEL_HUB_CLIENT_ID?.trim();
+    const clientSecret = env.SENTINEL_HUB_CLIENT_SECRET?.trim();
+    if (!clientId || !clientSecret) {
+      throw new ProviderConfigError('ndvi', [
+        'SENTINEL_HUB_CLIENT_ID',
+        'SENTINEL_HUB_CLIENT_SECRET'
+      ]);
+    }
+    return new SentinelHubNdviDriver(
+      clientId,
+      clientSecret,
+      env.SENTINEL_HUB_BASE_URL?.trim() || SENTINEL_HUB_DEFAULT_BASE_URL
+    );
+  }
+  throw new ProviderConfigError('ndvi', ['AGRONOMY_NDVI_DRIVER (stub|live|sentinel-hub)']);
 }
