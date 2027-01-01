@@ -13,12 +13,12 @@ import { PRIMARY_LINKS, MORE_LINKS } from '@/lib/products';
 import { LocaleSwitcher } from '@/components/locale-switcher';
 import { NotificationBell } from '@/components/notification-bell';
 
-const TAB_LINKS: { href: string; labelKey: TranslationKey }[] = [
-  { href: '/', labelKey: 'nav.tabHome' },
-  { href: '/dashboard', labelKey: 'nav.dashboard' },
-  { href: '/learning', labelKey: 'nav.tabLearn' },
-  { href: '/opportunities', labelKey: 'nav.opportunities' },
-  { href: '/marketplace', labelKey: 'nav.tabMarket' }
+const TAB_LINKS: { href: string; labelKey: TranslationKey; icon: string }[] = [
+  { href: '/', labelKey: 'nav.tabHome', icon: '🏠' },
+  { href: '/dashboard', labelKey: 'nav.dashboard', icon: '📊' },
+  { href: '/learning', labelKey: 'nav.tabLearn', icon: '📚' },
+  { href: '/opportunities', labelKey: 'nav.opportunities', icon: '💼' },
+  { href: '/marketplace', labelKey: 'nav.tabMarket', icon: '🧺' }
 ];
 
 function isActive(pathname: string, href: string): boolean {
@@ -93,6 +93,9 @@ function OverflowMenu({ pathname }: { pathname: string }) {
               role="menuitem"
               aria-current={isActive(pathname, link.href) ? 'page' : undefined}
             >
+              <span className="nav-emoji" aria-hidden="true">
+                {link.icon}
+              </span>
               {t(link.labelKey)}
             </Link>
           ))}
@@ -130,6 +133,9 @@ export function Nav() {
                 href={link.href}
                 aria-current={isActive(pathname, link.href) ? 'page' : undefined}
               >
+                <span className="nav-emoji" aria-hidden="true">
+                  {link.icon}
+                </span>
                 {t(link.labelKey)}
               </Link>
             ))}
@@ -187,7 +193,11 @@ export function Nav() {
             href={link.href}
             aria-current={isActive(pathname, link.href) ? 'page' : undefined}
           >
-            <span className="tab-icon" aria-hidden="true" />
+            {/* Wave AG6: real pictogram per tab — the old CSS shape was the
+                same leaf for every tab, which helped no one. Label stays. */}
+            <span className="tab-emoji" aria-hidden="true">
+              {link.icon}
+            </span>
             {t(link.labelKey)}
           </Link>
         ))}
