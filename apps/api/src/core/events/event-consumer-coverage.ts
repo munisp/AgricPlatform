@@ -117,6 +117,14 @@ export const AUDIT_ONLY_EVENTS = [
   'agentbank.voucher.voided',
   'analytics.lender_scorecard.generated',
   'analytics.scorecard_version.published',
+  // Wave AG6 (innovations I1/I3/I4): the outbox rows are the audit trail.
+  // Business reactions are deferred by design — outbreak alerts are pulled
+  // via the pest-mesh ring endpoint, benchmark snapshots are read directly,
+  // and bulk-buy settlement stays with the marketplace escrow flow.
+  'benchmarks.snapshots.rebuilt',
+  'bulkbuy.pool.closed',
+  'bulkbuy.pool.created',
+  'bulkbuy.pool.target_reached',
   'chapter.announcement.published',
   'chapter.chapter.created',
   'chapter.event.attendance_recorded',
@@ -350,6 +358,9 @@ export const AUDIT_ONLY_EVENTS = [
   'pathways.enrolment.started',
   'pathways.stage.completed',
   'pathways.template.created',
+  // Wave AG6 (innovation I1): outbreak declarations are pulled through the
+  // ring-alert endpoint; the outbox row is the crossing evidence trail.
+  'pestmesh.outbreak.declared',
   'privacy.consent.recorded',
   'privacy.consent.revoked',
   'privacy.deletion.requested',
