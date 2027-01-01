@@ -26,6 +26,8 @@ import {
 } from 'class-validator';
 import type { User } from '@agric-platform/shared';
 import {
+  FARM_ACTIVITY_SOURCES,
+  FARM_ACTIVITY_TYPES,
   FARM_EXPENSE_CATEGORIES,
   HARVEST_QUALITY_GRADES,
   HARVEST_UNITS,
@@ -250,6 +252,62 @@ class SummaryQuery {
   ownerUserId?: string;
 }
 
+/** Wave AG4: activity material (DTO classes must precede the controller —
+ * decorator metadata evaluates at class-definition time). */
+class ActivityMaterialDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  name!: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  quantity?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  unit?: string;
+}
+
+class RecordActivityDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  id?: string;
+
+  @IsOptional()
+  @IsString()
+  plantingId?: string;
+
+  @IsIn(FARM_ACTIVITY_TYPES)
+  type!: (typeof FARM_ACTIVITY_TYPES)[number];
+
+  @IsISO8601()
+  activityDate!: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ActivityMaterialDto)
+  materials?: ActivityMaterialDto[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string;
+
+  @IsOptional()
+  @IsIn(FARM_ACTIVITY_SOURCES)
+  source?: (typeof FARM_ACTIVITY_SOURCES)[number];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  clientId?: string;
+}
+
 @ApiTags('farms')
 @Controller('farms')
 @UseGuards(RolesGuard)
@@ -414,5 +472,38 @@ export class FarmsController {
   @ApiOperation({ summary: 'List expenses for a plot (owner or admin)' })
   async listExpenses(@Param('plotId') plotId: string, @CurrentUser() actor: User | null) {
     return { data: await this.farms.listExpenses(actor, plotId) };
+  }
+
+  /* ------------------------- activities (wave AG4) ---------------------- */
+
+  @Post('plots/:plotId/activities')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Log a farm activity (owner or admin). Pass a client-generated id to make offline-queue replays idempotent — a replay returns the original record with replayed=true.'
+  })
+  async recordActivity(
+    @Param('plotId') plotId: string,
+    @Body() dto: RecordActivityDto,
+    @CurrentUser() actor: User | null
+  ) {
+    return { data: await this.farms.recordActivity(actor, plotId, dto) };
+  }
+
+  @Get('plots/:plotId/activities')
+  @Authenticated()
+  @ApiOperation({ summary: 'List the activity log for a plot (owner or admin)' })
+  async listActivities(
+    @Param('plotId') plotId: string,
+    @Query('plantingId') plantingId: string | undefined,
+    @Query('type') type: string | undefined,
+    @CurrentUser() actor: User | null
+  ) {
+    return {
+      data: await this.farms.listActivities(actor, plotId, {
+        ...(plantingId ? { plantingId } : {}),
+        ...(type ? { type: type as never } : {})
+      })
+    };
   }
 }
