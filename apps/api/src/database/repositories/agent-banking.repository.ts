@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import type { LedgerAccount } from '@agric-platform/shared';
+import type { DomainEvent } from '../../core/domain-events.service.js';
 import type { InMemoryLedgerAccountRepository } from './ledger.repository.js';
 
 /**
@@ -251,15 +252,29 @@ export interface AgentBankingAgentRepository {
 }
 
 export interface AgentFloatTopUpRepository {
+  /**
+   * True when updateExpected persists a passed outbox event in the same
+   * database transaction as the state change (PostgreSQL implementation).
+   * Absent/false for the in-memory implementation — callers must then
+   * persist the event via DomainEventsService.persist themselves.
+   */
+  readonly transactionalOutbox?: boolean;
   /** Throws ConflictException when idempotencyKey already exists. */
   create(record: AgentFloatTopUpRecord): Promise<AgentFloatTopUpRecord>;
   findById(id: string): Promise<AgentFloatTopUpRecord | undefined>;
   findByIdempotencyKey(key: string): Promise<AgentFloatTopUpRecord | undefined>;
   find(criteria: AgentTopUpCriteria): Promise<AgentFloatTopUpRecord[]>;
+  /**
+   * Compare-and-set update. When `outboxEvent` is passed and the
+   * implementation sets `transactionalOutbox`, the state change and the
+   * outbox append commit in ONE database transaction (wave AG5), closing
+   * the dual-write window on the float-settlement money path.
+   */
   updateExpected(
     id: string,
     patch: Partial<AgentFloatTopUpRecord>,
-    expected: Partial<AgentFloatTopUpRecord>
+    expected: Partial<AgentFloatTopUpRecord>,
+    outboxEvent?: DomainEvent
   ): Promise<AgentFloatTopUpRecord>;
 }
 
