@@ -1,7 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import type { FarmPlot } from '@agric-platform/shared';
 import { AgronomyService } from './agronomy.service.js';
 import { StubWeatherDriver, type WeatherDriver } from './weather/weather.drivers.js';
+import { createInMemoryTrialObservationRepository } from '../../database/repositories/trial-observation.repository.js';
+import { createInMemoryFarmActivityRepository } from '../../database/repositories/farm-activity.repository.js';
+import {
+  createInMemoryCropPlantingRepository,
+  createInMemoryFarmExpenseRepository,
+  createInMemoryFarmPlotRepository,
+  createInMemoryHarvestRecordRepository
+} from '../../database/repositories/farms.repository.js';
+import { createInMemoryOutboxRepository } from '../../database/repositories/outbox.repository.js';
+import { DomainEventsService } from '../../core/domain-events.service.js';
+import { FarmsService } from '../farms/farms.service.js';
 
 const actor = { id: 'user-1' } as never;
 const envBackup = { ...process.env };
@@ -11,6 +23,9 @@ function freshService(): AgronomyService {
   // deterministic stub drivers explicitly instead of relying on defaults.
   process.env.AGRONOMY_WEATHER_DRIVER = 'stub';
   process.env.GEOID_DRIVER = 'stub';
+  // Wave AG4: pin the new driver ports to their labelled fixtures too.
+  process.env.AGRONOMY_SOIL_DRIVER = 'stub';
+  process.env.AGRONOMY_SEASONAL_DRIVER = 'stub';
   return new AgronomyService(undefined);
 }
 
@@ -152,6 +167,109 @@ describe('AgronomyService (stub drivers)', () => {
     expect(status).toMatchObject({ driver: 'stub', configured: true, healthy: true });
     const geoStatus = await freshService().geoidStatus(actor);
     expect(geoStatus).toMatchObject({ driver: 'stub', configured: true });
+  });
+
+  /* --------------------------- wave AG4 -------------------------------- */
+
+  it('serves a labelled stub soil profile with calibration honesty', async () => {
+    const res = await freshService().getSoilProfile(actor, 6.5, 3.4);
+    expect(res?.basis).toBe('stub');
+    expect(res?.rootZoneWaterMm).toBeGreaterThan(0);
+    expect(res?.calibration.status).toBe('uncalibrated_defaults');
+  });
+
+  it('serves a low-skill-labelled seasonal outlook', async () => {
+    const res = await freshService().getSeasonalOutlook(actor, 6.5, 3.4, 3);
+    expect(res?.basis).toBe('stub');
+    expect(res?.skill).toBe('low');
+    expect(res?.months).toHaveLength(3);
+  });
+
+  it('serves an NDVI assessment on the labelled stub series', async () => {
+    const res = await freshService().getNdviHealth(actor, 6.5, 3.4);
+    expect(res?.basis).toBe('stub');
+    expect(['healthy', 'watch', 'stress']).toContain(res?.assessment.status);
+    expect(res?.calibration.status).toBe('uncalibrated_defaults');
+  });
+
+  it('returns an honest non-diagnosis on the stub vision driver', async () => {
+    const res = await freshService().diagnosePestImage(actor, { imageRef: 'x' });
+    expect(res?.basis).toBe('stub');
+    expect(res?.candidates).toEqual([]);
+    await expect(freshService().diagnosePestImage(actor, {})).rejects.toThrow(BadRequestException);
+  });
+
+  it('consolidates integration statuses across all driver ports', async () => {
+    const res = await freshService().integrationsStatus(actor);
+    for (const key of ['weather', 'geoid', 'soil', 'seasonal', 'ndvi', 'pestDiagnosis'] as const) {
+      expect(res[key]).toMatchObject({ configured: true, healthy: true });
+    }
+  });
+
+  it('records and replays field trial observations idempotently', async () => {
+    const svc = new AgronomyService(undefined, createInMemoryTrialObservationRepository());
+    const input = {
+      state: 'Kaduna',
+      latitude: 11.08,
+      longitude: 7.72,
+      crop: 'maize',
+      measurement: 'kc_estimate' as const,
+      value: 1.12,
+      observedAt: '2026-07-01T09:00:00.000Z'
+    };
+    const first = await svc.recordTrialObservation(actor, { ...input, id: 'obs-1' });
+    expect(first.replayed).toBe(false);
+    const replay = await svc.recordTrialObservation(actor, { ...input, id: 'obs-1' });
+    expect(replay.replayed).toBe(true);
+    const coverage = await svc.getTrialCoverage(actor);
+    expect(coverage.totalObservations).toBe(1);
+    expect(coverage.coverage[0]).toMatchObject({ crop: 'maize', observations: 1 });
+    expect(coverage.note).toContain('human agronomist review');
+  });
+
+  it('fails closed on trial calls without the store wired', async () => {
+    await expect(
+      freshService().listTrialObservations(actor)
+    ).rejects.toThrow(ServiceUnavailableException);
+  });
+
+  it('computes the credit-readiness score from real farm telemetry', async () => {
+    const plot: FarmPlot = {
+      id: 'plot-1',
+      ownerUserId: 'user-1',
+      name: 'Score Plot',
+      state: 'Kaduna',
+      lga: 'Zaria',
+      centroidLat: 11.08,
+      centroidLong: 7.72,
+      sizeHectares: 2.5,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      version: 1
+    };
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+    const farms = new FarmsService(
+      audit as never,
+      new DomainEventsService(createInMemoryOutboxRepository()),
+      createInMemoryFarmPlotRepository([plot]),
+      createInMemoryCropPlantingRepository(),
+      createInMemoryHarvestRecordRepository(),
+      createInMemoryFarmExpenseRepository(),
+      undefined,
+      undefined,
+      undefined,
+      createInMemoryFarmActivityRepository()
+    );
+    const svc = new AgronomyService(farms);
+    // Inside the 90-day scoring window regardless of when the test runs.
+    const recent = new Date().toISOString();
+    await farms.recordActivity(actor, 'plot-1', { type: 'spraying', activityDate: recent });
+    await farms.recordActivity(actor, 'plot-1', { type: 'weeding', activityDate: recent });
+    const res = await svc.getCreditReadiness(actor, 'plot-1');
+    expect(res.provenance).toBe('advisory_only_not_a_credit_decision');
+    expect(res.factors.find((f) => f.factor === 'activity_log_breadth')?.points).toBe(12);
+    expect(res.plotId).toBe('plot-1');
+    await expect(svc.getCreditReadiness(actor, 'plot-missing')).rejects.toThrow();
   });
 });
 
