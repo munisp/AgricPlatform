@@ -61,7 +61,10 @@ const LANGUAGES: { code: LanguageCode; label: string }[] = [
   { code: 'en', label: 'English' },
   { code: 'ha', label: 'Hausa' },
   { code: 'yo', label: 'Yoruba' },
-  { code: 'ig', label: 'Igbo' }
+  { code: 'ig', label: 'Igbo' },
+  // Wave AG11: Pidgin was supported by the API/channels but unselectable
+  // here — members could not pick their actual preferred language.
+  { code: 'pcm', label: 'Nigerian Pidgin' }
 ];
 
 function toggle(list: string[], item: string): string[] {
