@@ -9,6 +9,7 @@ import { en } from '@/lib/i18n/dictionaries/en';
 import { ha } from '@/lib/i18n/dictionaries/ha';
 import { yo } from '@/lib/i18n/dictionaries/yo';
 import { ig } from '@/lib/i18n/dictionaries/ig';
+import { pcm } from '@/lib/i18n/dictionaries/pcm';
 import { Nav } from '@/components/nav';
 import { QueueList } from '@/components/queue-list';
 import { InstallPrompt } from '@/components/install-prompt';
@@ -217,10 +218,15 @@ describe('i18n keys for the PWA audit fixes', () => {
     expect(en.footer.bottomNote).toContain('sync when you reconnect');
   });
 
-  it('keeps ha/yo/ig as empty scaffolds (no machine translation)', () => {
-    expect(Object.keys(ha)).toHaveLength(0);
-    expect(Object.keys(yo)).toHaveLength(0);
-    expect(Object.keys(ig)).toHaveLength(0);
+  it('ha/yo/ig/pcm dictionaries cover the PWA chrome copy (wave AG6)', () => {
+    // Wave AG6 doctrine: dictionaries are filled (machine-assisted, pending
+    // native-speaker review); chrome strings must resolve in every locale.
+    for (const dict of [ha, yo, ig, pcm]) {
+      expect(Object.keys(dict).length).toBeGreaterThan(0);
+      expect(dict.nav?.skipToContent).toBeTruthy();
+      expect(dict.sw?.updateAvailable).toBeTruthy();
+      expect(dict.offline?.title).toBeTruthy();
+    }
   });
 });
 
