@@ -8,22 +8,23 @@ import { useT } from '@/lib/i18n';
 const LANGUAGE_NAMES: Record<LanguageCode, string> = {
   en: 'English',
   ha: 'Hausa',
-  yo: 'Yoruba',
-  ig: 'Igbo'
+  yo: 'Yorùbá',
+  ig: 'Igbo',
+  pcm: 'Naijá (Pidgin)'
 };
 
 /**
- * Language picker for nav + footer. The label lists "language" in all four
+ * Language picker for nav + footer. The label lists "language" in the
  * supported languages so a speaker of any of them can find the control.
- * ha/yo/ig dictionaries are empty scaffolds today — switching proves the
- * plumbing (locale persists, <html lang> updates, en fallback resolves).
+ * ha/yo/ig/pcm dictionaries cover the farmer-facing sections (wave AG6);
+ * untranslated keys fall back to English at render time.
  */
 export function LocaleSwitcher({ id }: { id: string }) {
   const { locale, setLocale, hydrated } = useT();
   return (
     <span className="locale-switcher">
       <label className="small" htmlFor={id}>
-        Language / Harshe / Èdè / Asụsụ
+        Language / Harshe / Èdè / Asụsụ / Langwej
       </label>
       <select
         id={id}
