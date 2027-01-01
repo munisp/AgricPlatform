@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import type pg from 'pg';
+import type { DomainEvent } from '../../core/domain-events.service.js';
 import type {
   AllocationTx,
   BeneficiaryCriteria,
@@ -272,6 +273,8 @@ export class PgBeneficiaryRepository implements BeneficiaryRepository {
 }
 
 export class PgInputVoucherRepository implements InputVoucherRepository {
+  readonly transactionalOutbox = true;
+
   constructor(private readonly pool: pg.Pool) {}
 
   async create(record: InputVoucherRecord, tx?: AllocationTx): Promise<InputVoucherRecord> {
@@ -352,7 +355,8 @@ export class PgInputVoucherRepository implements InputVoucherRepository {
   async updateExpected(
     id: string,
     patch: Partial<InputVoucherRecord>,
-    expected: Partial<InputVoucherRecord>
+    expected: Partial<InputVoucherRecord>,
+    outboxEvent?: DomainEvent
   ): Promise<InputVoucherRecord> {
     const columns: Record<string, string> = {
       status: 'status',
@@ -387,16 +391,58 @@ export class PgInputVoucherRepository implements InputVoucherRepository {
         where.push(`${column} = $${params.length}`);
       }
     }
-    const result = await this.pool.query(
+    const sql =
       `UPDATE input_vouchers.vouchers SET ${sets.join(', ')} WHERE id = $1` +
-        (where.length > 0 ? ` AND ${where.join(' AND ')}` : ''),
-      params
-    );
-    if ((result.rowCount ?? 0) === 0) {
+      (where.length > 0 ? ` AND ${where.join(' AND ')}` : '');
+    const execute = async (
+      queryable: Pick<pg.Pool, 'query'>
+    ): Promise<number> => {
+      const result = await queryable.query(sql, params);
+      if ((result.rowCount ?? 0) > 0 && outboxEvent) {
+        // Wave AG5: the redemption state change and the outbox event append
+        // commit atomically — a crash cannot lose the event after the row
+        // moved (same 7-column shape as the pg base outbox insert).
+        await queryable.query(
+          `INSERT INTO events.outbox (id, name, aggregate_type, aggregate_id, payload, actor_id, occurred_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            outboxEvent.id,
+            outboxEvent.name,
+            outboxEvent.aggregateType ?? null,
+            outboxEvent.aggregateId ?? null,
+            JSON.stringify(outboxEvent.payload ?? {}),
+            outboxEvent.actorId ?? null,
+            outboxEvent.occurredAt
+          ]
+        );
+      }
+      return result.rowCount ?? 0;
+    };
+    const updatedRows = outboxEvent
+      ? await this.withTransaction(execute)
+      : await execute(this.pool);
+    if (updatedRows === 0) {
       throw new ConflictException(`Voucher '${id}' changed concurrently; reload and retry`);
     }
     const updated = await this.findById(id);
     return updated as InputVoucherRecord;
+  }
+
+  private async withTransaction<T>(
+    fn: (client: pg.PoolClient) => Promise<T>
+  ): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   private fromRow(row: Record<string, unknown>): InputVoucherRecord {
