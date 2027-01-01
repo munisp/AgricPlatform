@@ -37,6 +37,13 @@ import {
   sellerRatingMapper
 } from '../pg/commerce-mappers.js';
 import { orderMapper } from '../pg/row-mappers.js';
+import type { DomainEvent } from '../../core/domain-events.service.js';
+import {
+  insertOrderExtensionRowTx,
+  insertOutboxEventTx,
+  recordPromotionsTx
+} from './marketplace.pg-repository.js';
+import type { PlaceOrderPromotionInput } from './order.repository.js';
 import type {
   AtomicVariantCheckoutRepository,
   BuyerGroupCriteria,
@@ -140,7 +147,14 @@ export class PgListingVariantRepository
    * failure rolls back ALL THREE writes; there is no decrement→insert
    * compensation window to leak stock through.
    */
-  async placeVariantOrder(order: Order, extension: OrderExtension): Promise<Order> {
+  async placeVariantOrder(
+    order: Order,
+    extension: OrderExtension,
+    options?: {
+      promotions?: readonly PlaceOrderPromotionInput[];
+      outboxEvent?: DomainEvent;
+    }
+  ): Promise<Order> {
     return this.withTransaction(async (client) => {
       const variantId = extension.variantId;
       if (!variantId) {
@@ -178,15 +192,15 @@ export class PgListingVariantRepository
            VALUES (${orderColumns.map((_, i) => `$${i + 1}`).join(', ')})`,
           orderColumns.map((column) => orderRow[column])
         );
-        const extensionRow = orderExtensionMapper.toRow(extension);
-        const extensionColumns = Object.keys(extensionRow);
-        await client.query(
-          `INSERT INTO marketplace.order_extensions (${extensionColumns.join(', ')})
-           VALUES (${extensionColumns.map((_, i) => `$${i + 1}`).join(', ')})`,
-          extensionColumns.map((column) => extensionRow[column])
-        );
+        await insertOrderExtensionRowTx(client, extension);
       } catch (error) {
         mapPgError(error);
+      }
+      // Wave AG5: promotion increments + redemptions and the outbox event
+      // commit inside the same checkout transaction.
+      await recordPromotionsTx(client, order.id, order.createdAt, options?.promotions ?? []);
+      if (options?.outboxEvent) {
+        await insertOutboxEventTx(client, options.outboxEvent);
       }
       return order;
     });
