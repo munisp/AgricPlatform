@@ -2,7 +2,7 @@ import { Body, Controller, ForbiddenException, Get, Param, Post, Put, Query, Use
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
-import { ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsString, MaxLength, ValidateNested } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
 import {
   NOTIFICATION_CHANNELS,
   type NotificationChannel,
@@ -48,6 +48,26 @@ class SetPreferencesDto {
   @ValidateNested({ each: true })
   @Type(() => PreferenceItemDto)
   preferences!: PreferenceItemDto[];
+}
+
+class RegisterPushDeviceDto {
+  @IsIn(['android', 'ios', 'web'])
+  platform!: 'android' | 'ios' | 'web';
+
+  @IsString()
+  @MaxLength(200)
+  pushToken!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  appVersion?: string;
+}
+
+class UnregisterPushDeviceDto {
+  @IsString()
+  @MaxLength(200)
+  pushToken!: string;
 }
 
 /**
@@ -147,6 +167,45 @@ export class NotificationsController {
   })
   async sweepDeliveries() {
     return { data: await this.retries.sweep() };
+  }
+
+  /* ------------------------- wave AG6: push devices --------------------- */
+
+  @Post('push-devices')
+  @Authenticated()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'Register (or refresh) a device push token for the caller. Upsert keyed (user, token) — reinstalls never duplicate.'
+  })
+  async registerPushDevice(@Body() dto: RegisterPushDeviceDto, @CurrentUser() actor: User | null) {
+    if (!actor) {
+      throw new ForbiddenException('Sign-in required');
+    }
+    return { data: await this.notifications.registerPushDevice(actor.id, dto) };
+  }
+
+  @Get('push-devices')
+  @Authenticated()
+  @ApiOperation({ summary: 'List the caller’s registered push devices' })
+  async listPushDevices(@CurrentUser() actor: User | null) {
+    if (!actor) {
+      throw new ForbiddenException('Sign-in required');
+    }
+    return { data: await this.notifications.listPushDevices(actor.id) };
+  }
+
+  @Post('push-devices/unregister')
+  @Authenticated()
+  @ApiOperation({ summary: 'Remove one of the caller’s push devices (e.g. on sign-out)' })
+  async unregisterPushDevice(
+    @Body() dto: UnregisterPushDeviceDto,
+    @CurrentUser() actor: User | null
+  ) {
+    if (!actor) {
+      throw new ForbiddenException('Sign-in required');
+    }
+    return { data: await this.notifications.unregisterPushDevice(actor.id, dto.pushToken) };
   }
 
   @Post('deliveries/:notificationId/retry')
