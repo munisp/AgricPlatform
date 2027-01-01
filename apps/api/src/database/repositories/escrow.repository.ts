@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
-import type { EscrowRecord, EscrowStatus } from '@agric-platform/shared';
+import type { EscrowRecord, EscrowStatus, LedgerJournalEntry } from '@agric-platform/shared';
 import type { AsyncRepository } from '../../common/async-repository.js';
+import type { DomainEvent } from '../../core/domain-events.service.js';
 import { InMemoryRepository } from '../../common/in-memory.repository.js';
 
 export interface EscrowCriteria {
@@ -28,6 +29,27 @@ export const SWEEPABLE_ESCROW_STATUSES: readonly EscrowStatus[] = [
   'releasing',
   'refunding'
 ];
+
+/**
+ * Atomic terminal completion capability (wave AG5, funds atomicity): the
+ * pg implementation commits the terminal status CAS + the settlement
+ * ledger leg (double-entry, balanced, idempotency-keyed) + the outbox
+ * event in ONE database transaction. The legacy window — terminal escrow
+ * committed but its settlement leg lost to a crash — is eliminated: either
+ * everything commits or the escrow stays in its pending state and the
+ * transition is retried. Services detect this capability structurally;
+ * other backends keep persistTransition + postEscrowLedgerLeg.
+ */
+export interface AtomicEscrowCompletionRepository extends EscrowRepository {
+  completeWithLedgerLeg(input: {
+    id: string;
+    status: 'released' | 'refunded';
+    expectedStatus: EscrowStatus;
+    resolvedAt: string;
+    entry: LedgerJournalEntry;
+    event: DomainEvent;
+  }): Promise<EscrowRecord>;
+}
 
 export function escrowMatcher(criteria: EscrowCriteria): (record: EscrowRecord) => boolean {
   return (record) =>
