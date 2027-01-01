@@ -63,7 +63,15 @@ export const farmActivityMapper: RowMapper<FarmActivity> = {
     version: num(row.version),
     clientId: (row.client_id as string | null) ?? undefined
   }),
-  toRow: (item) => present(item, FARM_ACTIVITY_MAPPING)
+  toRow: (item) => {
+    const row = present(item, FARM_ACTIVITY_MAPPING);
+    // jsonb columns are serialised explicitly (node-pg would otherwise
+    // encode a JS array as a Postgres array literal → 22P02 on jsonb).
+    if ('materials' in row && row.materials !== null) {
+      row.materials = JSON.stringify(row.materials ?? []);
+    }
+    return row;
+  }
 };
 
 export function farmActivityCriteriaSql(criteria: FarmActivityCriteria): WhereClause {
