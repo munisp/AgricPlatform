@@ -1,55 +1,70 @@
-import { runRepositoryContract, type RepositoryContractCase } from './cases';
-import { InMemoryFarmActivityRepository } from '../../src/modules/farms/farm-activity.repository';
-import { InMemoryFarmExpenseAllocationRepository } from '../../src/modules/farms/farm-expense-allocation.repository';
-import { InMemoryFarmExpenseRepository } from '../../src/modules/farms/farm-expense.repository';
-import { InMemoryFarmPlotRepository } from '../../src/modules/farms/farm-plot.repository';
-import { InMemoryHarvestRecordRepository } from '../../src/modules/farms/harvest-record.repository';
-import { InMemoryCropPlantingRepository } from '../../src/modules/farms/crop-planting.repository';
-import { InMemoryTrialObservationRepository } from '../../src/modules/agronomy/calibration/trial-observation.repository';
-import { InMemoryFarmerRepository } from '../../src/modules/farmers/farmer.repository';
-import { InMemoryLedgerEntryRepository } from '../../src/modules/payments/ledger-entry.repository';
-import { InMemoryMarketplaceListingRepository } from '../../src/modules/marketplace/listing.repository';
-import { InMemoryMarketplaceOfferRepository } from '../../src/modules/marketplace/offer.repository';
-import { InMemoryMarketplaceOrderRepository } from '../../src/modules/marketplace/order.repository';
-import { InMemoryEscrowAgreementRepository } from '../../src/modules/payments/escrow-agreement.repository';
-import { InMemorySupplierQuoteRepository } from '../../src/modules/procurement/supplier-quote.repository';
-import { InMemoryPurchaseOrderRepository } from '../../src/modules/procurement/purchase-order.repository';
-import { InMemoryFieldAgentRepository } from '../../src/modules/field-agents/field-agent.repository';
-import { InMemoryAgentVisitRepository } from '../../src/modules/field-agents/agent-visit.repository';
-import { InMemoryTraceabilityLotRepository } from '../../src/modules/traceability/lot.repository';
-import { InMemoryProcessingBatchRepository } from '../../src/modules/traceability/processing.repository';
-import { InMemoryQualityCheckRepository } from '../../src/modules/traceability/quality.repository';
-import { InMemoryTraceabilityEventRepository } from '../../src/modules/traceability/event.repository';
-import { InMemoryChatConversationRepository } from '../../src/modules/chat/conversation.repository';
-import { InMemoryChatMessageRepository } from '../../src/modules/chat/message.repository';
+import { describe } from 'vitest';
+import { InMemoryCertificateRepository } from '../../src/database/repositories/certificate.repository.js';
+import { InMemoryConsentRepository } from '../../src/database/repositories/consent.repository.js';
+import { InMemoryCourseRepository } from '../../src/database/repositories/course.repository.js';
+import { InMemoryEnrolmentRepository } from '../../src/database/repositories/enrolment.repository.js';
+import {
+  InMemoryCropPlantingRepository,
+  InMemoryFarmExpenseRepository,
+  InMemoryFarmPlotRepository,
+  InMemoryHarvestRecordRepository
+} from '../../src/database/repositories/farms.repository.js';
+import { InMemoryFarmActivityRepository } from '../../src/database/repositories/farm-activity.repository.js';
+import { InMemoryTrialObservationRepository } from '../../src/database/repositories/trial-observation.repository.js';
+import { InMemoryForumTopicRepository } from '../../src/database/repositories/forum-topic.repository.js';
+import { InMemoryListingRepository } from '../../src/database/repositories/listing.repository.js';
+import { InMemoryOpportunityRepository } from '../../src/database/repositories/opportunity.repository.js';
+import { InMemoryOrderRepository } from '../../src/database/repositories/order.repository.js';
+import { InMemoryTopicFlagRepository } from '../../src/database/repositories/topic-flag.repository.js';
+import { InMemoryUserRepository } from '../../src/database/repositories/user.repository.js';
+import { contractCases } from './cases.js';
+import { runRepositoryContract } from './repository.contract.js';
 
-const bind = <C extends keyof RepositoryContractCaseMap>(
-  name: C,
-): RepositoryContractCaseMap[C]['repo'] => {
-  switch (name) {
-    case 'farmer':
-      return new InMemoryFarmerRepository();
-    case 'ledgerEntry':
-      return new InMemoryLedgerEntryRepository();
-    case 'farmPlot':
-      return new InMemoryFarmPlotRepository();
-    case 'cropPlanting':
-      return new InMemoryCropPlantingRepository();
-    case 'farmExpense':
-      return new InMemoryFarmExpenseRepository();
-    case 'farmExpenseAllocation':
-      return new InMemoryFarmExpenseAllocationRepository();
-    case 'farmActivity':
-      return new InMemoryFarmActivityRepository();
-    case 'trialObservation':
-      return new InMemoryTrialObservationRepository();
-    case 'harvestRecord':
-      return new InMemoryHarvestRecordRepository();
-    default:
-      throw new Error(`No in-memory binding for ${name}`);
+/**
+ * Repository contract suite against the in-memory implementations
+ * (always on). Repositories are constructed with empty seeds so contract
+ * records stay isolated from demo data.
+ */
+describe('in-memory repository contracts', () => {
+  const bind = (name: string): unknown => {
+    switch (name) {
+      case 'user':
+        return new InMemoryUserRepository();
+      case 'course':
+        return new InMemoryCourseRepository();
+      case 'enrolment':
+        return new InMemoryEnrolmentRepository();
+      case 'certificate':
+        return new InMemoryCertificateRepository();
+      case 'forumTopic':
+        return new InMemoryForumTopicRepository();
+      case 'topicFlag':
+        return new InMemoryTopicFlagRepository();
+      case 'opportunity':
+        return new InMemoryOpportunityRepository();
+      case 'listing':
+        return new InMemoryListingRepository();
+      case 'order':
+        return new InMemoryOrderRepository();
+      case 'consent':
+        return new InMemoryConsentRepository();
+      case 'farmPlot':
+        return new InMemoryFarmPlotRepository();
+      case 'cropPlanting':
+        return new InMemoryCropPlantingRepository();
+      case 'harvestRecord':
+        return new InMemoryHarvestRecordRepository();
+      case 'farmExpense':
+        return new InMemoryFarmExpenseRepository();
+      case 'farmActivity':
+        return new InMemoryFarmActivityRepository();
+      case 'trialObservation':
+        return new InMemoryTrialObservationRepository();
+      default:
+        throw new Error(`unknown contract repo ${name}`);
+    }
+  };
+  for (const testCase of contractCases(bind)) {
+    runRepositoryContract(testCase);
   }
-};
-
-describe('in-memory repository contract', () => {
-  runRepositoryContract(bind);
 });
