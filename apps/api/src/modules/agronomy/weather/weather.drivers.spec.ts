@@ -11,10 +11,20 @@ describe('StubWeatherDriver', () => {
   const driver = new StubWeatherDriver();
 
   it('is deterministic per coordinate', async () => {
-    const a = await driver.forecast(6.52, 3.37, 5);
-    const b = await driver.forecast(6.52, 3.37, 5);
-    expect(a.days).toEqual(b.days);
-    expect(a.hours).toEqual(b.hours);
+    // Freeze the clock: the fixture anchors its day/hour series at the
+    // current UTC midnight, so two live-clock calls could straddle a
+    // midnight boundary (same flake class as the AG5/AG11 fetchedAt
+    // deflakes — the determinism contract covers the data, not the clock).
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-02T12:00:00.000Z'));
+    try {
+      const a = await driver.forecast(6.52, 3.37, 5);
+      const b = await driver.forecast(6.52, 3.37, 5);
+      expect(a.days).toEqual(b.days);
+      expect(a.hours).toEqual(b.hours);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is honestly labelled as a simulated fixture', async () => {
