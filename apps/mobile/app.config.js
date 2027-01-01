@@ -51,6 +51,20 @@ module.exports = {
             'AgricPlatform uses your location to map your farm plots (centre point and boundary) while you are using the app.'
         }
       ],
+      [
+        'expo-image-picker',
+        {
+          // Wave AG6: one-tap pest photo diagnosis. Camera ONLY — no photo
+          // library access is requested.
+          cameraPermission:
+            'AgricPlatform uses your camera so you can photograph a sick crop for a pest check. Photos are used only for the diagnosis you request.'
+        }
+      ],
+      // Wave AG6: push notifications (agronomy alerts, order updates). The
+      // plugin adds POST_NOTIFICATIONS on Android 13+; the explicit
+      // android.permissions list below also names it so nothing depends on
+      // plugin/merge ordering.
+      'expo-notifications',
       'expo-updates'
     ],
 
@@ -67,10 +81,13 @@ module.exports = {
         // copy — the app never tracks location in the background and never
         // uses location for anything else.
         NSLocationWhenInUseUsageDescription:
-          'AgricPlatform uses your location to map your farm plots (centre point and boundary) while you are using the app.'
-        // Deliberately NO NSCameraUsageDescription / NSPhotoLibrary… /
-        // contacts/microphone keys: those are unused and review rejects
-        // boilerplate prompts.
+          'AgricPlatform uses your location to map your farm plots (centre point and boundary) while you are using the app.',
+        // Wave AG6: pest photo diagnosis uses the camera (and only the
+        // camera — no photo library key is declared).
+        NSCameraUsageDescription:
+          'AgricPlatform uses your camera so you can photograph a sick crop for a pest check. Photos are used only for the diagnosis you request.'
+        // Deliberately NO NSPhotoLibrary… / contacts / microphone keys:
+        // those are unused and review rejects boilerplate prompts.
       }
     },
 
@@ -81,9 +98,10 @@ module.exports = {
       // needs precise location, so the earlier `permissions: []` strip was
       // replaced — keeping it would have stripped ACCESS_FINE_LOCATION and
       // silently broken GPS in production builds. Expo always adds
-      // INTERNET (required for the API client); everything else stays
-      // opt-in: no camera/contacts/storage access.
-      permissions: ['ACCESS_FINE_LOCATION'],
+      // INTERNET (required for the API client). Wave AG6 adds CAMERA (pest
+      // photo diagnosis) and POST_NOTIFICATIONS (agronomy/order push
+      // alerts); everything else stays opt-in: no contacts/storage access.
+      permissions: ['ACCESS_FINE_LOCATION', 'CAMERA', 'POST_NOTIFICATIONS'],
       adaptiveIcon: {
         foregroundImage: './assets/adaptive-icon.png',
         backgroundColor: '#2f5d3f'
