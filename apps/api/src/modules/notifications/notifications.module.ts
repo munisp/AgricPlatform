@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 import { AdvisoryModule } from '../advisory/advisory.module.js';
 import { AgronomyModule } from '../agronomy/agronomy.module.js';
+import { CreditModule } from '../credit/credit.module.js';
+import { FinanceModule } from '../finance/finance.module.js';
+import { InputVouchersModule } from '../input-vouchers/input-vouchers.module.js';
 import { IntegrationsModule } from '../integrations/integrations.module.js';
 import { LearningModule } from '../learning/learning.module.js';
 import { MarketplaceModule } from '../marketplace/marketplace.module.js';
@@ -21,6 +24,13 @@ import { createExpoPushDriver, EXPO_PUSH_TOKEN } from './push.driver.js';
     // Wave AG8: pest photo check over WhatsApp rides the agronomy
     // pest-diagnosis port (AgronomyModule imports only FarmsModule — no cycle).
     AgronomyModule,
+    // Wave AG9: read-only My-money view over WhatsApp (SMS-code gated).
+    // Same sources as the USSD money node; none of these modules imports
+    // the notifications channel (workflows.module depends on us, not the
+    // reverse), so there is no cycle.
+    FinanceModule,
+    CreditModule,
+    InputVouchersModule,
     LearningModule,
     MarketplaceModule,
     // Wave P6b: listing location state comes from the member profile.
