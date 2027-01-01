@@ -14,6 +14,7 @@ import {
   ProviderHttpError,
   ProviderRequestError
 } from '../../integrations/drivers/http.js';
+import { PlantIdDiagnosisDriver, PLANT_ID_DEFAULT_BASE_URL } from './diagnosis.plantid.js';
 
 export const DIAGNOSIS_TIMEOUT_MS = 15_000;
 /** Retries after the first attempt (3 attempts total) on 5xx/network. */
@@ -188,5 +189,17 @@ export function createDiagnosisDriver(env: NodeJS.ProcessEnv = process.env): Dia
     }
     return new LiveDiagnosisDriver(baseUrl, apiKey);
   }
-  throw new ProviderConfigError('pest-diagnosis', ['PEST_DIAGNOSIS_DRIVER (stub|live)']);
+  // Wave AG7: concrete Plant.id adapter — no shim needed, just the
+  // operator's API key from the Kindwise dashboard.
+  if (flag === 'plantid') {
+    const apiKey = env.PLANT_ID_API_KEY?.trim();
+    if (!apiKey) {
+      throw new ProviderConfigError('pest-diagnosis', ['PLANT_ID_API_KEY']);
+    }
+    return new PlantIdDiagnosisDriver(
+      apiKey,
+      env.PLANT_ID_BASE_URL?.trim() || PLANT_ID_DEFAULT_BASE_URL
+    );
+  }
+  throw new ProviderConfigError('pest-diagnosis', ['PEST_DIAGNOSIS_DRIVER (stub|live|plantid)']);
 }
