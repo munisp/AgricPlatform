@@ -81,7 +81,8 @@ describe('handleIvrTurn — opening and main menu', () => {
   });
 
   it('repeats the main menu on 9 without touching the strike counter', () => {
-    const [, , repeat] = run([undefined, '7', '9']);
+    // ('8' is the invalid digit here — wave AG10 gave '7' to the language menu.)
+    const [, , repeat] = run([undefined, '8', '9']);
     expect(repeat.end).toBe(false);
     expect(repeat.state.menu).toBe('main');
     expect(repeat.state.strikes).toBe(1); // one invalid entry before the repeat
@@ -251,5 +252,81 @@ describe('voice XML rendering', () => {
 
   it('renders an empty Response for hangup notifications', () => {
     expect(emptyVoiceXml()).toBe('<?xml version="1.0" encoding="UTF-8"?><Response/>');
+  });
+});
+
+
+describe('wave AG10: multilingual menus, weather and language selection', () => {
+  const WITH_WEATHER: IvrMenuData = {
+    ...DATA,
+    weather: { state: 'Kano', temperatureCelsius: 31, outlook: 'Dry spell likely this week' }
+  };
+
+  it('opens the call in the resolved caller language', () => {
+    const turn = handleIvrTurn(initialIvrState(), undefined, DATA, 'ha');
+    expect(turn.actions[0]).toEqual({ type: 'say', text: 'Barka da zuwa sabis na murya na AgricPlatform.' });
+    expect(sayTexts(turn)).toContain('Danna 1 don farashin kayayyaki');
+  });
+
+  it('speaks the weather forecast on menu 6 when the profile state is known', () => {
+    const [, turn] = run([undefined, '6'], WITH_WEATHER);
+    expect(turn.end).toBe(true);
+    expect(turn.outcome).toBe('completed');
+    expect(sayTexts(turn)).toContain('Weather for Kano: 31 degrees celsius, Dry spell likely this week.');
+  });
+
+  it('answers honestly on menu 6 when the farm location is unknown', () => {
+    const [, turn] = run([undefined, '6'], DATA);
+    expect(turn.end).toBe(true);
+    expect(sayTexts(turn)).toContain('do not know your farm location');
+  });
+
+  it('speaks the weather in the caller language', () => {
+    const [, turn] = (() => {
+      const open = handleIvrTurn(initialIvrState(), undefined, WITH_WEATHER, 'pcm');
+      return [open, handleIvrTurn(open.state, '6', WITH_WEATHER, 'pcm')];
+    })();
+    expect(sayTexts(turn)).toContain('Weather for Kano: 31 degrees celsius');
+    expect(sayTexts(turn)).toContain('Thank you for calling AgricPlatform. Bye.');
+  });
+
+  it('walks menu 7 language selection and emits set_language with the new-language menu', () => {
+    const [open] = run([undefined]);
+    const pick = handleIvrTurn(open.state, '7', DATA);
+    expect(pick.state).toEqual({ menu: 'language_select', strikes: 0 });
+    expect(sayTexts(pick)).toContain('Choose your language');
+    const chosen = handleIvrTurn(pick.state, '2', DATA);
+    expect(chosen.effect).toEqual({ type: 'set_language', lang: 'ha' });
+    expect(chosen.state.menu).toBe('main');
+    // The confirmation AND the re-asked main menu are already in Hausa.
+    expect(sayTexts(chosen)).toContain('An saita harshe zuwa Hausa');
+    expect(sayTexts(chosen)).toContain('Danna 1 don farashin kayayyaki');
+  });
+
+  it('re-prompts the language menu on an invalid pick', () => {
+    const [open] = run([undefined]);
+    const pick = handleIvrTurn(open.state, '7', DATA);
+    const bad = handleIvrTurn(pick.state, '9', DATA);
+    // 9 repeats the language menu without consuming a strike.
+    expect(bad.state.menu).toBe('language_select');
+    expect(sayTexts(bad)).toContain('Choose your language');
+    const invalid = handleIvrTurn(pick.state, '8', DATA);
+    expect(invalid.state).toEqual({ menu: 'language_select', strikes: 1 });
+  });
+
+  it('escalates to an agent from inside the language menu on 0', () => {
+    const [open] = run([undefined]);
+    const pick = handleIvrTurn(open.state, '7', DATA);
+    const agent = handleIvrTurn(pick.state, '0', DATA);
+    expect(agent.outcome).toBe('escalated');
+    expect(agent.effect).toEqual({ type: 'callback_request' });
+  });
+
+  it('runs a full Hausa price turn with the translated sentence template', () => {
+    const open = handleIvrTurn(initialIvrState(), undefined, DATA, 'ha');
+    const prices = handleIvrTurn(open.state, '1', DATA, 'ha');
+    const quote = handleIvrTurn(prices.state, '1', DATA, 'ha');
+    expect(sayTexts(quote)).toContain('Maize yana 47,000 naira a kasuwar Dawanau, Kano');
+    expect(sayTexts(quote)).toContain('Sai an jima');
   });
 });
