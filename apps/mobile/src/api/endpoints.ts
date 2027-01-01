@@ -623,3 +623,20 @@ export function recordTrialObservation(
 }
 
 /* --- end agronomy --- */
+
+/* --- wave AG6: push device registration --- */
+
+export interface PushDeviceRegistration {
+  platform: 'android' | 'ios';
+  pushToken: string;
+  appVersion?: string;
+}
+
+export function registerPushDevice(
+  client: ApiClient,
+  input: PushDeviceRegistration
+): Promise<{ data: { id: string } }> {
+  return client.apiFetch('/notifications/push-devices', { method: 'POST', body: input });
+}
+
+/* --- end push devices --- */
