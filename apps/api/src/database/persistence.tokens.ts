@@ -197,6 +197,10 @@ export const HARVEST_RECORD_REPOSITORY = Symbol('HARVEST_RECORD_REPOSITORY');
 export const FARM_EXPENSE_REPOSITORY = Symbol('FARM_EXPENSE_REPOSITORY');
 // W2-FP4 (A4): intercrop expense allocation (farms.expense_allocations, migration 117).
 export const FARM_EXPENSE_ALLOCATION_REPOSITORY = Symbol('FARM_EXPENSE_ALLOCATION_REPOSITORY');
+// Wave AG4: farm activity log (farms.farm_activities, migration 128).
+export const FARM_ACTIVITY_REPOSITORY = Symbol('FARM_ACTIVITY_REPOSITORY');
+// Wave AG4: field trial observations (agronomy.trial_observations, migration 129).
+export const TRIAL_OBSERVATION_REPOSITORY = Symbol('TRIAL_OBSERVATION_REPOSITORY');
 // Wave AGENTS: field-agent (enumerator) assignments + activity trail
 // (agents schema, migration 023).
 export const AGENT_ASSIGNMENT_REPOSITORY = Symbol('AGENT_ASSIGNMENT_REPOSITORY');
@@ -298,10 +302,10 @@ export const VSLA_MEMBER_REPOSITORY = Symbol('VSLA_MEMBER_REPOSITORY');
 export const VSLA_CYCLE_REPOSITORY = Symbol('VSLA_CYCLE_REPOSITORY');
 export const VSLA_CONTRIBUTION_REPOSITORY = Symbol('VSLA_CONTRIBUTION_REPOSITORY');
 export const VSLA_SHARE_OUT_REPOSITORY = Symbol('VSLA_SHARE_OUT_REPOSITORY');
-// Persisted close-cycle distribution plan (stage-24 audit A4-4 crash-resume).
-export const VSLA_SHARE_OUT_PLAN_REPOSITORY = Symbol('VSLA_SHARE_OUT_PLAN_REPOSITORY');
 export const VSLA_LOAN_REPOSITORY = Symbol('VSLA_LOAN_REPOSITORY');
 export const VSLA_LOAN_REPAYMENT_REPOSITORY = Symbol('VSLA_LOAN_REPAYMENT_REPOSITORY');
+// Persisted close-cycle distribution plan (stage-24 audit A4-4 crash-resume).
+export const VSLA_SHARE_OUT_PLAN_REPOSITORY = Symbol('VSLA_SHARE_OUT_PLAN_REPOSITORY');
 // FP-2 W2 V-48: VSLA meetings + dual-attested cash-count declarations
 // (physical lockbox vs ledger reconciliation), schema vsla_carbon (091).
 export const VSLA_MEETING_REPOSITORY = Symbol('VSLA_MEETING_REPOSITORY');
