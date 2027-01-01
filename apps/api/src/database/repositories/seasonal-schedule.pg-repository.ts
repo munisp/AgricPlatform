@@ -7,6 +7,8 @@ import type {
 } from '@agric-platform/shared';
 import { composeWhere, eq, mapPgError, ts, type WhereClause } from '../pg/pg-repository.base.js';
 import type {
+  AcceptWithRepaymentSwapInput,
+  AcceptWithRepaymentSwapResult,
   SeasonalScheduleCriteria,
   SeasonalScheduleRepository
 } from './seasonal-schedule.repository.js';
@@ -59,6 +61,9 @@ function fromRow(row: SeasonalScheduleRow): CreditSeasonalSchedule {
 }
 
 export class PgSeasonalScheduleRepository implements SeasonalScheduleRepository {
+  /** acceptWithRepaymentSwap appends the outbox event inside the swap tx. */
+  readonly transactionalOutbox = true;
+
   constructor(private readonly pool: pg.Pool) {}
 
   async create(record: CreditSeasonalSchedule): Promise<CreditSeasonalSchedule> {
@@ -146,6 +151,93 @@ export class PgSeasonalScheduleRepository implements SeasonalScheduleRepository 
       );
     }
     return fromRow(result.rows[0]);
+  }
+
+  /**
+   * Wave AG5 (funds atomicity): schedule CAS + repayment-calendar swap +
+   * outbox event in ONE transaction. The repayment rows are locked FOR
+   * UPDATE before the guard, so a payment confirmed concurrently either
+   * commits first (the guard sees its non-pending row and the whole accept
+   * rolls back) or blocks until the swap commits and then loses its own
+   * CAS against the deleted row — a recorded payment can never be erased
+   * by the swap, and a crash can never leave a half-swapped calendar.
+   */
+  async acceptWithRepaymentSwap(
+    input: AcceptWithRepaymentSwapInput
+  ): Promise<AcceptWithRepaymentSwapResult> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const cas = await client.query<SeasonalScheduleRow>(
+        `UPDATE credit.seasonal_schedules
+         SET status = 'accepted', accepted_at = $2
+         WHERE id = $1 AND status = 'previewed'
+         RETURNING *`,
+        [input.scheduleId, input.acceptedAt]
+      );
+      if (!cas.rows[0]) {
+        const current = await client.query<SeasonalScheduleRow>(
+          'SELECT * FROM credit.seasonal_schedules WHERE id = $1',
+          [input.scheduleId]
+        );
+        if (!current.rows[0]) {
+          throw new NotFoundException(`Seasonal schedule ${input.scheduleId} not found`);
+        }
+        throw new ConflictException(
+          `Seasonal schedule ${input.scheduleId} is '${current.rows[0].status}', expected 'previewed'`
+        );
+      }
+      // Lock every repayment row for the loan, then enforce all-pending.
+      const repayments = await client.query<{ id: string; status: string }>(
+        `SELECT id, status FROM credit.loan_repayments WHERE loan_id = $1 FOR UPDATE`,
+        [input.loanId]
+      );
+      if (repayments.rows.some((row) => row.status !== 'pending')) {
+        throw new ConflictException(
+          `SEASONAL_REPAYMENTS_RECORDED: loan ${input.loanId} already has recorded payments`
+        );
+      }
+      await client.query(
+        `DELETE FROM credit.loan_repayments WHERE loan_id = $1 AND status = 'pending'`,
+        [input.loanId]
+      );
+      for (const repayment of input.repayments) {
+        await client.query(
+          `INSERT INTO credit.loan_repayments
+             (id, loan_id, sequence, due_at, amount_kobo, status)
+           VALUES ($1, $2, $3, $4, $5, 'pending')`,
+          [
+            repayment.id,
+            repayment.loanId,
+            repayment.sequence,
+            repayment.dueAt,
+            repayment.amountKobo
+          ]
+        );
+      }
+      if (input.event) {
+        await client.query(
+          `INSERT INTO events.outbox (id, name, aggregate_type, aggregate_id, payload, actor_id, occurred_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            input.event.id,
+            input.event.name,
+            input.event.aggregateType ?? null,
+            input.event.aggregateId ?? null,
+            JSON.stringify(input.event.payload ?? {}),
+            input.event.actorId ?? null,
+            input.event.occurredAt
+          ]
+        );
+      }
+      await client.query('COMMIT');
+      return { schedule: fromRow(cas.rows[0]), repayments: input.repayments };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   private where(criteria: SeasonalScheduleCriteria): WhereClause {
