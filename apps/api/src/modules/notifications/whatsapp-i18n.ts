@@ -63,7 +63,20 @@ export type WaPromptKey =
   | 'advisory_none'
   | 'pest_result_header'
   | 'enrol_done'
-  | 'enrol_duplicate';
+  | 'enrol_duplicate'
+  | 'money_ask_code'
+  | 'money_code_sent'
+  | 'money_wrong_code'
+  | 'money_locked'
+  | 'money_code_expired'
+  | 'money_balances_header'
+  | 'money_wallet_line'
+  | 'money_wallet_none'
+  | 'money_vouchers_line'
+  | 'money_savings_line'
+  | 'money_loans_line'
+  | 'money_partial'
+  | 'money_unavailable';
 
 const en: Record<WaPromptKey, string> = {
   menu: `Welcome to AgricPlatform. Reply with a number:
@@ -73,6 +86,7 @@ const en: Record<WaPromptKey, string> = {
 4 My orders
 5 Weather
 6 Pest photo check
+7 My money
 0 Language
 STOP to stop messages`,
   cancelled: 'Cancelled. Reply MENU for options.',
@@ -120,7 +134,20 @@ STOP to stop messages`,
   advisory_none: 'No advisories published yet for this crop/state.',
   pest_result_header: 'Pest photo check (advisory only):',
   enrol_done: 'Enrolment confirmed for course {courseId}.',
-  enrol_duplicate: 'You are already enrolled in this course.'
+  enrol_duplicate: 'You are already enrolled in this course.',
+  money_ask_code: 'Enter the 6-digit code we sent by SMS, or reply CANCEL.',
+  money_code_sent: 'We sent a 6-digit code to your phone by SMS (expires in 10 minutes). Reply with the code.',
+  money_wrong_code: 'Wrong code. Try again, or reply CANCEL. (Max 3 tries)',
+  money_locked: 'Too many wrong codes. Reply 7 to request a new code.',
+  money_code_expired: 'That code expired. Reply 7 to request a new code.',
+  money_balances_header: 'Your money:',
+  money_wallet_line: '• Wallet: NGN {amount}',
+  money_wallet_none: '• Wallet: no wallet account yet',
+  money_vouchers_line: '• Vouchers: {count} ready — NGN {amount} left',
+  money_savings_line: '• Savings: NGN {amount}',
+  money_loans_line: '• Active loans: {count}',
+  money_partial: 'Note: some balances are unavailable right now.',
+  money_unavailable: 'Money view is unavailable right now. Please try again later.'
 };
 
 /**
@@ -134,6 +161,7 @@ const ha: Record<WaPromptKey, string> = {
 4 Ododorina (orders)
 5 Yanayi
 6 Binciken hoton kwari
+7 Kuɗina
 0 Harshe
 STOP don tsayar da saƙonni`,
   cancelled: 'An fasa. Amsa MENU don zaɓuɓɓuka.',
@@ -181,7 +209,20 @@ STOP don tsayar da saƙonni`,
   advisory_none: 'Babu shawara da aka wallafa tukuna ga wannan shuka/jiha.',
   pest_result_header: 'Binciken hoton kwari (shawara kawai):',
   enrol_done: 'An tabbatar da rajista ga kwas {courseId}.',
-  enrol_duplicate: 'Kun riga kun yi rajista a wannan kwas.'
+  enrol_duplicate: 'Kun riga kun yi rajista a wannan kwas.',
+  money_ask_code: 'Shigar da lambar digit 6 da muka aika ta SMS, ko amsa CANCEL.',
+  money_code_sent: 'Mun aika lambar digit 6 zuwa wayarku ta SMS (ta ƙare a minti 10). Amsa da lambar.',
+  money_wrong_code: 'Lambar ba daidai ba. Sake gwadawa, ko amsa CANCEL. (Sau 3 kawai)',
+  money_locked: 'Kun yi kuskure sau da yawa. Amsa 7 don neman sabuwar lamba.',
+  money_code_expired: 'Wannan lambar ta ƙare. Amsa 7 don neman sabuwa.',
+  money_balances_header: 'Kuɗin ku:',
+  money_wallet_line: '• Wallet: NGN {amount}',
+  money_wallet_none: '• Wallet: babu asusun wallet tukuna',
+  money_vouchers_line: '• Vouchers: {count} a shirye — NGN {amount} ya rage',
+  money_savings_line: '• Ajiya: NGN {amount}',
+  money_loans_line: '• Bashin da ake biya: {count}',
+  money_partial: 'Lura: wasu balances ba sa samuwa yanzu.',
+  money_unavailable: 'Bayanan kuɗi ba sa samuwa yanzu. Sake gwadawa an jima.'
 };
 
 /**
@@ -195,6 +236,7 @@ const yo: Record<WaPromptKey, string> = {
 4 Awọn ibere mi (orders)
 5 Oju ojo
 6 Ayẹwo fọto kokoro
+7 Owo mi
 0 Èdè
 STOP lati da awọn ifiranṣẹ duro`,
   cancelled: 'A fagilee. Dahun MENU fun awọn aṣayan.',
@@ -242,7 +284,20 @@ STOP lati da awọn ifiranṣẹ duro`,
   advisory_none: 'Ko si imọran ti a gbe jade fun ọgbin/ipinlẹ yii sibẹ.',
   pest_result_header: 'Ayẹwo fọto kokoro (imọran nikan):',
   enrol_done: 'A ti jerase iforukọsilẹ fun kọọṣi {courseId}.',
-  enrol_duplicate: 'O ti forukọsilẹ fun kọọṣi yii tẹlẹ.'
+  enrol_duplicate: 'O ti forukọsilẹ fun kọọṣi yii tẹlẹ.',
+  money_ask_code: 'Tẹ koodu dígítì 6 tí a firanṣẹ nipasẹ SMS sii, tabi dahun CANCEL.',
+  money_code_sent: 'A ti firanṣẹ koodu dígítì 6 si nọ́mbà rẹ nipasẹ SMS (ó parí ní ìṣẹ́jú 10). Dahun pẹlu koodu na.',
+  money_wrong_code: 'Koodu tí ó ṣì. Gbiyanju lẹẹkansi, tabi dahun CANCEL. (Ìgbà 3 nikan)',
+  money_locked: 'Ọ̀pọ̀ àṣìṣe jù lọ. Dahun 7 láti beere koodu tuntun.',
+  money_code_expired: 'Koodu yẹn ti parí. Dahun 7 láti beere tuntun.',
+  money_balances_header: 'Owo rẹ:',
+  money_wallet_line: '• Wallet: NGN {amount}',
+  money_wallet_none: '• Wallet: ko si akaunti wallet sibẹ',
+  money_vouchers_line: '• Vouchers: {count} ṣetan — NGN {amount} ṣẹ̀ṣẹ̀',
+  money_savings_line: '• Ifowopamọ: NGN {amount}',
+  money_loans_line: '• Awọn gbese tuntun: {count}',
+  money_partial: 'Àkíyèsí: diẹ ninu awọn balances ko wa bayi.',
+  money_unavailable: 'Owo ko wa bayi. Jọwọ gbiyanju lẹẹkansi.'
 };
 
 /**
@@ -256,6 +311,7 @@ const ig: Record<WaPromptKey, string> = {
 4 Ọtụtụ ihe m zụrụ (orders)
 5 Ihu igwe
 6 Nlele foto ahụhụ
+7 Ego m
 0 Asụsụ
 STOP iji kwụsị ozi`,
   cancelled: 'Akagbuola. Zaa MENU maka nhọrọ.',
@@ -303,7 +359,20 @@ STOP iji kwụsị ozi`,
   advisory_none: 'Enwebeghị ndụmọdụ e bipụtara maka ihe ubi/steeti a.',
   pest_result_header: 'Nlele foto ahụhụ (ndụmọdụ naanị):',
   enrol_done: 'Ekwerela ndebanye aha maka kọọsị {courseId}.',
-  enrol_duplicate: 'Ị debanyela aha na kọọsị a.'
+  enrol_duplicate: 'Ị debanyela aha na kọọsị a.',
+  money_ask_code: 'Tinye koodu nọmba 6 anyị zigara site na SMS, ma ọ bụ zaa CANCEL.',
+  money_code_sent: 'Anyị ezigala koodu nọmba 6 na ekwentị gị site na SMS (ọ gụsịrị nkeji 10). Zaa koodu ahụ.',
+  money_wrong_code: 'Koodu ezighi ezi. Nwaa ọzọ, ma ọ bụ zaa CANCEL. (Ugboro 3 naanị)',
+  money_locked: 'Ị mehiela nke ukwuu. Zaa 7 iji rịọ koodu ọhụrụ.',
+  money_code_expired: 'Koodu ahụ agwụla. Zaa 7 iji rịọ ọhụrụ.',
+  money_balances_header: 'Ego gị:',
+  money_wallet_line: '• Wallet: NGN {amount}',
+  money_wallet_none: '• Wallet: enwebeghị akaụntụ wallet',
+  money_vouchers_line: '• Vouchers: {count} dị njikere — NGN {amount} fọdụrụ',
+  money_savings_line: '• Nchekwa: NGN {amount}',
+  money_loans_line: '• Mgbazinye ndị ka dị: {count}',
+  money_partial: 'Rịba ama: ụfọdụ balances adịghị ugbu a.',
+  money_unavailable: 'Ego adịghị ugbu a. Biko nwaa ọzọ mgbe echi.'
 };
 
 /**
@@ -317,6 +386,7 @@ const pcm: Record<WaPromptKey, string> = {
 4 My orders
 5 Weather
 6 Check pest photo
+7 My money
 0 Langwej
 STOP to stop message`,
   cancelled: 'E don cancel. Answer MENU make you see options.',
@@ -364,7 +434,20 @@ STOP to stop message`,
   advisory_none: 'No advice don come out yet for dis crop/state.',
   pest_result_header: 'Pest photo check (na advice only):',
   enrol_done: 'Enrollment don confirm for course {courseId}.',
-  enrol_duplicate: 'You don register for dis course before.'
+  enrol_duplicate: 'You don register for dis course before.',
+  money_ask_code: 'Enter di 6-digit code wey we send by SMS, or answer CANCEL.',
+  money_code_sent: 'We don send 6-digit code to your phone by SMS (e go expire for 10 minutes). Answer with di code.',
+  money_wrong_code: 'Wrong code. Try again, or answer CANCEL. (3 tries max)',
+  money_locked: 'You don miss am plenty times. Answer 7 make you collect new code.',
+  money_code_expired: 'Dat code don expire. Answer 7 make you collect new one.',
+  money_balances_header: 'Your money:',
+  money_wallet_line: '• Wallet: NGN {amount}',
+  money_wallet_none: '• Wallet: you never get wallet account',
+  money_vouchers_line: '• Vouchers: {count} ready — NGN {amount} remain',
+  money_savings_line: '• Savings: NGN {amount}',
+  money_loans_line: '• Active loans: {count}',
+  money_partial: 'Note: some balances no dey now.',
+  money_unavailable: 'Money view no dey now. Abeg try again later.'
 };
 
 export const WA_PROMPTS: Record<WaLanguageCode, Record<WaPromptKey, string>> = {
@@ -390,34 +473,34 @@ export interface WaMenuLabels {
   options: string[];
 }
 
-/** Row ids matching the numbered text menu picks (1..6, then 0). */
-export const WA_MENU_ROW_IDS = ['1', '2', '3', '4', '5', '6', '0'] as const;
+/** Row ids matching the numbered text menu picks (1..7, then 0). */
+export const WA_MENU_ROW_IDS = ['1', '2', '3', '4', '5', '6', '7', '0'] as const;
 
 export const WA_MENU_LABELS: Record<WaLanguageCode, WaMenuLabels> = {
   en: {
     button: 'Options',
     section: 'Main menu',
-    options: ['Sell produce', 'Crop advisory', 'Market prices', 'My orders', 'Weather', 'Pest photo check', 'Language']
+    options: ['Sell produce', 'Crop advisory', 'Market prices', 'My orders', 'Weather', 'Pest photo check', 'My money', 'Language']
   },
   ha: {
     button: 'Zaɓuɓɓuka',
     section: 'Babban menu',
-    options: ['Sayar da shuka', 'Shawara', 'Farashi', 'Ododona', 'Yanayi', 'Binciken kwari', 'Harshe']
+    options: ['Sayar da shuka', 'Shawara', 'Farashi', 'Ododona', 'Yanayi', 'Binciken kwari', 'Kuɗina', 'Harshe']
   },
   yo: {
     button: 'Aṣayan',
     section: 'Menu akọkọ',
-    options: ['Ta ọgbin', 'Imọran', 'Owo ọja', 'Awọn ibere mi', 'Oju ojo', 'Ayẹwo kokoro', 'Èdè']
+    options: ['Ta ọgbin', 'Imọran', 'Owo ọja', 'Awọn ibere mi', 'Oju ojo', 'Ayẹwo kokoro', 'Owo mi', 'Èdè']
   },
   ig: {
     button: 'Nhọrọ',
     section: 'Menu isi',
-    options: ['Ree ihe ubi', 'Ndụmọdụ', 'Ọnụ ahịa', 'Ihe m zụrụ', 'Ihu igwe', 'Nlele ahụhụ', 'Asụsụ']
+    options: ['Ree ihe ubi', 'Ndụmọdụ', 'Ọnụ ahịa', 'Ihe m zụrụ', 'Ihu igwe', 'Nlele ahụhụ', 'Ego m', 'Asụsụ']
   },
   pcm: {
     button: 'Options',
     section: 'Main menu',
-    options: ['Sell crop', 'Crop advice', 'Market price', 'My orders', 'Weather', 'Pest check', 'Langwej']
+    options: ['Sell crop', 'Crop advice', 'Market price', 'My orders', 'Weather', 'Pest check', 'My money', 'Langwej']
   }
 };
 
