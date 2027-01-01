@@ -5,6 +5,7 @@ import { LivestockSummaryCard } from '@/components/livestock-dashboard-widget';
 import { RecommendationsRail } from '@/components/recommendations-rail';
 import { QueueList } from '@/components/queue-list';
 import { NotificationPreferences } from '@/components/notification-preferences';
+import { FirstRunChecklist } from '@/components/first-run-checklist';
 import { T } from '@/lib/i18n';
 import { PageHeader, Section } from '@/components/ui';
 
@@ -21,6 +22,11 @@ export default function DashboardPage() {
         title={<T k="dashboard.title" />}
         description={<T k="dashboard.description" />}
       />
+      {/* Wave AG6: first-run checklist — self-hides when done/dismissed. */}
+      <section className="section-tight">
+        <FirstRunChecklist />
+      </section>
+
       <section className="section-tight">
         <RoleDashboard />
       </section>
