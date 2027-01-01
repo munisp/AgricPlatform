@@ -40,7 +40,13 @@ export type WaFlow =
     }
   | { kind: 'weather'; step: 'state' }
   | { kind: 'language'; step: 'pick' }
-  | { kind: 'pest'; step: 'await_photo' };
+  | { kind: 'pest'; step: 'await_photo' }
+  /**
+   * My money (wave AG9): awaiting the 6-digit SMS code. The SERVICE owns
+   * the challenge lifecycle (KV, 10-minute TTL, 3 attempts) and only opens
+   * this step after the code SMS was accepted.
+   */
+  | { kind: 'money'; step: 'await_code' };
 
 export type WaAction =
   | {
@@ -61,7 +67,10 @@ export type WaAction =
   | { type: 'weather_now'; state: string }
   | { type: 'set_language'; lang: WaLanguageCode }
   | { type: 'opt_out' }
-  | { type: 'opt_in' };
+  | { type: 'opt_in' }
+  /** Wave AG9: request the money-view SMS code / verify a typed code. */
+  | { type: 'money_request' }
+  | { type: 'money_verify'; code: string };
 
 export interface WaTurn {
   /** Next workflow state; undefined ends/clears the workflow. */
@@ -157,6 +166,11 @@ export function routeWaMessage(flow: WaFlow | undefined, rawText: string, lang =
     if (text === '6' || /^pest$/i.test(text)) {
       return { flow: { kind: 'pest', step: 'await_photo' }, reply: waT(lang, 'pest_prompt') };
     }
+    if (text === '7' || /^money$/i.test(text)) {
+      // No flow yet: the service only opens await_code after the code SMS
+      // was actually accepted for delivery.
+      return { reply: waT(lang, 'money_ask_code'), action: { type: 'money_request' } };
+    }
     if (text === '0' || /^language$/i.test(text)) {
       return {
         flow: { kind: 'language', step: 'pick' },
@@ -181,6 +195,20 @@ export function routeWaMessage(flow: WaFlow | undefined, rawText: string, lang =
       // A text turn while awaiting the photo (the image itself bypasses the
       // router in the service): re-prompt honestly.
       return { flow, reply: waT(lang, 'pest_not_photo') };
+    case 'money': {
+      // Keep the flow on BOTH outcomes: wrong codes re-prompt inside the
+      // same challenge, and on success the SERVICE clears it (it owns the
+      // challenge lifecycle, including lock/expiry teardown).
+      const codeMatch = /^(\d{6})$/.exec(text);
+      if (!codeMatch) {
+        return { flow, reply: waT(lang, 'money_ask_code') };
+      }
+      return {
+        flow,
+        reply: waT(lang, 'confirm_ok'),
+        action: { type: 'money_verify', code: codeMatch[1] }
+      };
+    }
   }
 }
 
