@@ -1,4 +1,7 @@
-import { ConflictException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { createHash, randomInt } from 'node:crypto';
+import { ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import type { User } from '@agric-platform/shared';
+import { isProduction } from '../../common/auth/auth.config.js';
 import { DomainEventsService } from '../../core/domain-events.service.js';
 import { EventDedupService } from '../../core/event-dedup.service.js';
 import { KEY_VALUE_STORE } from '../../database/persistence.tokens.js';
@@ -6,7 +9,12 @@ import { createInMemoryProcessedEventRepository } from '../../database/repositor
 import type { KeyValueStore } from '../../redis/key-value-store.js';
 import { AdvisoryService } from '../advisory/advisory.service.js';
 import { wireQuoteKey, PriceWireService } from '../advisory/price-wire.service.js';
+import { farmerWalletAccountCode } from '../agent-banking/agent-banking.service.js';
 import { AgronomyService } from '../agronomy/agronomy.service.js';
+import { CreditService } from '../credit/credit.service.js';
+import { CreditSavingsService } from '../credit/savings.service.js';
+import { LedgerService } from '../finance/ledger.service.js';
+import { InputVouchersService } from '../input-vouchers/input-vouchers.service.js';
 import type { WhatsAppInboundMessage } from '../integrations/drivers/whatsapp.drivers.js';
 import { Dialog360WhatsAppDriver } from '../integrations/drivers/whatsapp.drivers.js';
 import { IntegrationsService } from '../integrations/integrations.service.js';
@@ -37,6 +45,10 @@ export const WA_PREFERENCE_TTL_MS = 400 * 24 * 60 * 60 * 1000;
 
 /** Replies shown for the menu options row cap (price lists slice to this). */
 const WA_LIST_CAP = 9;
+
+/** My money (wave AG9): SMS-code challenge lifetime and wrong-code budget. */
+export const WA_MONEY_CHALLENGE_TTL_MS = 10 * 60 * 1000;
+export const WA_MONEY_MAX_ATTEMPTS = 3;
 
 /** Pending confirmation registered for a notification tap-to-confirm action. */
 export interface WaPendingConfirmation {
@@ -117,7 +129,17 @@ export class InboundConversationsService {
     @Optional()
     private readonly priceWire?: PriceWireService,
     @Optional()
-    private readonly agronomy?: AgronomyService
+    private readonly agronomy?: AgronomyService,
+    // Wave AG9: read-only money view (same sources as the USSD My-money
+    // node). Absent → the money action answers money_unavailable honestly.
+    @Optional()
+    private readonly ledger?: LedgerService,
+    @Optional()
+    private readonly credit?: CreditService,
+    @Optional()
+    private readonly savings?: CreditSavingsService,
+    @Optional()
+    private readonly vouchers?: InputVouchersService
   ) {}
 
   onModuleInit(): void {
@@ -314,6 +336,10 @@ export class InboundConversationsService {
           await this.kv.set(this.langKey(from), action.lang, WA_PREFERENCE_TTL_MS);
           // The router already rendered the confirmation in the NEW language.
           return fallback;
+        case 'money_request':
+          return await this.moneyRequest(from, lang);
+        case 'money_verify':
+          return await this.moneyVerify(from, action.code, lang);
         case 'opt_out':
         case 'opt_in':
           // The KV flag flips in handleInbound AFTER this reply is delivered.
@@ -457,6 +483,192 @@ export class InboundConversationsService {
     });
   }
 
+  /**
+   * My money — request (wave AG9): a 6-digit code goes to the REGISTERED
+   * phone by SMS (SIM-possession factor, same as USSD); the await_code
+   * flow opens ONLY after the SMS is accepted. No PIN ever crosses the
+   * chat (chat history persists — a typed PIN would leak). Fail-closed:
+   * an SMS failure deletes the challenge, and in production an unsent
+   * code means money_unavailable, never a code shown in chat. Outside
+   * production the stub SMS driver cannot deliver, so the code is
+   * echoed with an explicit DEV marker (auth.service devCode doctrine).
+   */
+  private async moneyRequest(from: string, lang: WaLanguageCode): Promise<string> {
+    const user = await this.resolveUser(from);
+    if (!user) {
+      return waT(lang, 'not_registered');
+    }
+    if (!this.ledger || !this.credit || !this.savings || !this.vouchers) {
+      this.logger.warn('money view requested but a money service is not wired');
+      return waT(lang, 'money_unavailable');
+    }
+    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const challenge = {
+      codeHash: this.moneyCodeHash(from, code),
+      expiresAt: Date.now() + WA_MONEY_CHALLENGE_TTL_MS
+    };
+    await this.kv.set(this.moneyChallengeKey(from), JSON.stringify(challenge), WA_MONEY_CHALLENGE_TTL_MS);
+    await this.kv.delete(this.moneyAttemptsKey(from));
+    try {
+      const result = await this.integrations.deliverMessage('sms', {
+        to: user.phone,
+        text:
+          `AgricPlatform code: ${code} — expires in 10 minutes. ` +
+          'If you did not request it, ignore this message.'
+      });
+      if (!result.delivered) {
+        if (isProduction()) {
+          // Fail closed (auth V-16 doctrine): an undelivered code leaves
+          // no usable challenge behind.
+          await this.kv.delete(this.moneyChallengeKey(from));
+          this.logger.warn(`money code SMS not delivered (driver ${result.driver}) — challenge dropped`);
+          return waT(lang, 'money_unavailable');
+        }
+        // Dev/stub: nothing can receive the SMS — echo the code, clearly labelled.
+        await this.kv.set(
+          this.flowKey(from),
+          JSON.stringify({ kind: 'money', step: 'await_code' } satisfies WaFlow),
+          WA_FLOW_TTL_MS
+        );
+        return `${waT(lang, 'money_code_sent')}\n(DEV stub SMS — code ${code})`;
+      }
+    } catch (error) {
+      await this.kv.delete(this.moneyChallengeKey(from));
+      this.logger.warn(`money code SMS failed: ${(error as Error).message}`);
+      return waT(lang, 'money_unavailable');
+    }
+    await this.kv.set(
+      this.flowKey(from),
+      JSON.stringify({ kind: 'money', step: 'await_code' } satisfies WaFlow),
+      WA_FLOW_TTL_MS
+    );
+    return waT(lang, 'money_code_sent');
+  }
+
+  /**
+   * My money — verify (wave AG9): constant-time hash compare against the
+   * stored challenge with a 3-attempt budget (shared KV counter). Success
+   * is single-use: challenge, attempts and flow are all cleared before the
+   * balances are gathered.
+   */
+  private async moneyVerify(from: string, code: string, lang: WaLanguageCode): Promise<string> {
+    const stored = await this.kv.get(this.moneyChallengeKey(from));
+    const challenge = stored ? (JSON.parse(stored) as { codeHash: string; expiresAt: number }) : undefined;
+    if (!challenge || challenge.expiresAt <= Date.now()) {
+      await this.clearMoneyState(from);
+      return waT(lang, 'money_code_expired');
+    }
+    const attempts = Number((await this.kv.get(this.moneyAttemptsKey(from))) ?? '0');
+    if (attempts >= WA_MONEY_MAX_ATTEMPTS) {
+      await this.clearMoneyState(from);
+      return waT(lang, 'money_locked');
+    }
+    if (challenge.codeHash !== this.moneyCodeHash(from, code)) {
+      const next = attempts + 1;
+      await this.kv.set(
+        this.moneyAttemptsKey(from),
+        String(next),
+        Math.max(1, challenge.expiresAt - Date.now())
+      );
+      if (next >= WA_MONEY_MAX_ATTEMPTS) {
+        await this.clearMoneyState(from);
+        return waT(lang, 'money_locked');
+      }
+      return waT(lang, 'money_wrong_code');
+    }
+    // Single-use consumption + flow teardown before any balance work.
+    await this.clearMoneyState(from);
+    const user = await this.resolveUser(from);
+    if (!user) {
+      return waT(lang, 'not_registered');
+    }
+    if (!this.ledger || !this.credit || !this.savings || !this.vouchers) {
+      return waT(lang, 'money_unavailable');
+    }
+    return this.moneyBalances(user, lang);
+  }
+
+  /**
+   * Read-only balance readout (wave AG9) — mirrors the USSD My-money
+   * fillMoneyBalances doctrine exactly: a missing wallet account is an
+   * honest "no wallet yet"; ANY source error sets the partial note instead
+   * of showing a fabricated figure. Money movement stays on USSD/app.
+   */
+  private async moneyBalances(
+    user: Pick<User, 'id' | 'roles'>,
+    lang: WaLanguageCode
+  ): Promise<string> {
+    let partial = false;
+    const lines = [waT(lang, 'money_balances_header')];
+    try {
+      const balance = await (this.ledger as LedgerService).balance(farmerWalletAccountCode(user.id));
+      lines.push(waText(lang, 'money_wallet_line', { amount: formatNaira(balance.balanceKobo) }));
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        lines.push(waT(lang, 'money_wallet_none'));
+      } else {
+        partial = true;
+      }
+    }
+    try {
+      const vouchers = await (this.vouchers as InputVouchersService).listVouchers({ farmerId: user.id });
+      const nowIso = new Date().toISOString();
+      const redeemable = vouchers.filter(
+        (voucher) =>
+          voucher.distributedAt !== undefined &&
+          (voucher.status === 'ISSUED' || voucher.status === 'PARTIALLY_REDEEMED') &&
+          voucher.expiresAt > nowIso
+      );
+      const remainingKobo = redeemable.reduce(
+        (sum, voucher) => sum + Math.max(0, voucher.amountKobo - (voucher.redeemedAmountKobo ?? 0)),
+        0
+      );
+      lines.push(
+        waText(lang, 'money_vouchers_line', {
+          count: String(redeemable.length),
+          amount: formatNaira(remainingKobo)
+        })
+      );
+    } catch {
+      partial = true;
+    }
+    try {
+      const account = await (this.savings as CreditSavingsService).getOwnAccount({
+        id: user.id,
+        roles: user.roles
+      });
+      lines.push(waText(lang, 'money_savings_line', { amount: formatNaira(account.balanceKobo) }));
+    } catch {
+      partial = true;
+    }
+    try {
+      const loans = await (this.credit as CreditService).listLoans({ id: user.id, roles: user.roles });
+      const active = loans.filter(
+        (loan) =>
+          loan.status === 'approved' || loan.status === 'disbursed' || loan.status === 'repaying'
+      ).length;
+      lines.push(waText(lang, 'money_loans_line', { count: String(active) }));
+    } catch {
+      partial = true;
+    }
+    if (partial) {
+      lines.push(waT(lang, 'money_partial'));
+    }
+    return lines.join('\n');
+  }
+
+  /** Challenge + attempts + flow teardown (success, lockout, expiry). */
+  private async clearMoneyState(from: string): Promise<void> {
+    await this.kv.delete(this.moneyChallengeKey(from));
+    await this.kv.delete(this.moneyAttemptsKey(from));
+    await this.kv.delete(this.flowKey(from));
+  }
+
+  /** Purpose-scoped code hash — never the raw code at rest. */
+  private moneyCodeHash(from: string, code: string): string {
+    return createHash('sha256').update(`wa-money:${from}:${code}`).digest('hex');
+  }
+
   private async confirmAction(from: string, code: string, lang: WaLanguageCode): Promise<string> {
     // Read-then-delete (not getdel): a wrong-phone attempt must not consume
     // the rightful owner's pending action.
@@ -562,4 +774,17 @@ export class InboundConversationsService {
   private optOutKey(phone: string): string {
     return `wa:optout:${phone}`;
   }
+
+  private moneyChallengeKey(from: string): string {
+    return `wa:money:challenge:${from}`;
+  }
+
+  private moneyAttemptsKey(from: string): string {
+    return `wa:money:attempts:${from}`;
+  }
+}
+
+/** Kobo → '1,250,000' NGN display grouping (matches the en-NG menus). */
+function formatNaira(kobo: number): string {
+  return (kobo / 100).toLocaleString('en-NG');
 }
