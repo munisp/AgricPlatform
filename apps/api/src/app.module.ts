@@ -89,6 +89,12 @@ import { InputVouchersModule } from './modules/input-vouchers/input-vouchers.mod
 import { WarehouseModule } from './modules/warehouse/warehouse.module.js';
 // Stage 27 INNOVATION 7 Credit Passport — appended to minimise merge conflicts.
 import { CreditPassportModule } from './modules/credit-passport/credit-passport.module.js';
+// Wave AG6 innovations I1–I5 (additive): farmer-experience innovations.
+import { PestMeshModule } from './modules/pest-mesh/pest-mesh.module.js';
+import { SellOrStoreModule } from './modules/sell-or-store/sell-or-store.module.js';
+import { BenchmarksModule } from './modules/benchmarks/benchmarks.module.js';
+import { BulkBuyModule } from './modules/bulk-buy/bulk-buy.module.js';
+import { HarvestPlannerModule } from './modules/harvest-planner/harvest-planner.module.js';
 
 // WP-G12 (additive): money-state sweepers (escrow expiry, stuck vouchers) +
 // the env-gated in-process scheduler.
@@ -226,7 +232,14 @@ import { OfftakeModule } from './modules/marketplace/offtake.module.js';
     LenderLensModule,
 
     // Wave HARVEST-FORWARD milestone-tracked offtake agreements — appended to minimise merge conflicts.
-    OfftakeModule
+    OfftakeModule,
+
+    // Wave AG6 farmer-experience innovations I1–I5 — appended to minimise merge conflicts.
+    PestMeshModule,
+    SellOrStoreModule,
+    BenchmarksModule,
+    BulkBuyModule,
+    HarvestPlannerModule
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
