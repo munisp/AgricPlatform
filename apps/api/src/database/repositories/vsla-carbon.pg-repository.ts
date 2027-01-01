@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import type pg from 'pg';
+import type { DomainEvent } from '../../core/domain-events.service.js';
 import type { LedgerPostingTx } from './ledger.repository.js';
 import type {
   CarbonEvidenceCriteria,
@@ -36,6 +37,7 @@ import type {
   VslaMemberRecord,
   VslaMemberRepository,
   VslaShareOutCriteria,
+  CreateShareOutResult,
   VslaShareOutPlanCriteria,
   VslaShareOutPlanMetaRecord,
   VslaShareOutPlanRecord,
@@ -443,6 +445,9 @@ export class PgVslaContributionRepository implements VslaContributionRepository 
 }
 
 export class PgVslaShareOutRepository implements VslaShareOutRepository {
+  /** createIfAbsent appends the outbox event inside the insert tx. */
+  readonly transactionalOutbox = true;
+
   constructor(private readonly pool: pg.Pool) {}
 
   async create(record: VslaShareOutRecord): Promise<VslaShareOutRecord> {
@@ -467,6 +472,69 @@ export class PgVslaShareOutRepository implements VslaShareOutRepository {
       assertPgUnique(error, 'Share-out already recorded for this member');
     }
     return record;
+  }
+
+  /**
+   * Wave AG5: insert-if-absent by the (cycle_id, member_id) UNIQUE pair;
+   * when the row is inserted and an outbox event is passed, the event row
+   * commits in the SAME transaction — the cycle-closed event is neither
+   * lost after the payout row commits nor duplicated on crash-resume.
+   */
+  async createIfAbsent(
+    record: VslaShareOutRecord,
+    outboxEvent?: DomainEvent
+  ): Promise<CreateShareOutResult> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const inserted = await client.query(
+        'INSERT INTO vsla_carbon.vsla_share_outs (id, cycle_id, member_id, share_kobo, contributed_kobo, ' +
+          'residual_kobo, arrears_withheld_kobo, ledger_entry_id, created_at) ' +
+          'VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ' +
+          'ON CONFLICT (cycle_id, member_id) DO NOTHING RETURNING *',
+        [
+          record.id,
+          record.cycleId,
+          record.memberId,
+          record.shareKobo,
+          record.contributedKobo,
+          record.residualKobo,
+          record.arrearsWithheldKobo ?? 0,
+          record.ledgerEntryId,
+          record.createdAt
+        ]
+      );
+      if (!inserted.rows[0]) {
+        const existing = await client.query(
+          'SELECT * FROM vsla_carbon.vsla_share_outs WHERE cycle_id = $1 AND member_id = $2',
+          [record.cycleId, record.memberId]
+        );
+        await client.query('COMMIT');
+        return { record: this.fromRow(existing.rows[0]), inserted: false };
+      }
+      if (outboxEvent) {
+        await client.query(
+          `INSERT INTO events.outbox (id, name, aggregate_type, aggregate_id, payload, actor_id, occurred_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            outboxEvent.id,
+            outboxEvent.name,
+            outboxEvent.aggregateType ?? null,
+            outboxEvent.aggregateId ?? null,
+            JSON.stringify(outboxEvent.payload ?? {}),
+            outboxEvent.actorId ?? null,
+            outboxEvent.occurredAt
+          ]
+        );
+      }
+      await client.query('COMMIT');
+      return { record: this.fromRow(inserted.rows[0]), inserted: true };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async find(criteria: VslaShareOutCriteria): Promise<VslaShareOutRecord[]> {
@@ -671,7 +739,6 @@ export class PgVslaLoanRepository implements VslaLoanRepository {
           record.cycleId,
           record.memberId,
           record.principalKobo,
-          record.interestRateBps,
           record.totalDueKobo,
           record.repaidKobo,
           record.status,
