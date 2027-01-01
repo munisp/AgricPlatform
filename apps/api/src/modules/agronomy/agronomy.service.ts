@@ -60,10 +60,12 @@ import {
   NIGERIAN_PEST_EXTENSIONS,
   pestProvenance,
   stageDaysForZone,
+  zonedCropRule,
   zoneReport,
   type CalibrationBlock,
   type ZoneReport
 } from './calibration/nigeria.js';
+import { findCropRule, type DailyRainPoint } from '../advisory/planting-window.js';
 import { zoneForLatitude, type AgroZone } from './calibration/zones.js';
 import {
   agronomyMessage,
@@ -76,12 +78,26 @@ import {
 // channel. All external access goes through driver ports with fail-closed
 // semantics, same doctrine as weather/geoid.
 import { createSoilDriver, type SoilDriver } from './soil/soil.drivers.js';
-import { rootZoneWaterMm } from './soil/soil.js';
+import { rootZoneWaterMm, type TextureClass } from './soil/soil.js';
 import { createSeasonalDriver, type SeasonalDriver } from './weather/seasonal.drivers.js';
 import { createNdviDriver, type NdviDriver } from './ndvi/ndvi.drivers.js';
 import { assessNdviSeries } from './ndvi/ndvi.js';
 import { createDiagnosisDriver, type DiagnosisDriver } from './pest/diagnosis.drivers.js';
 import { creditReadinessScore, type CreditReadinessScore } from './score.js';
+// Wave AG12 advisory innovations: rotation advisor, planting-window
+// advisor, water-balance scheduler and pre-harvest yield forecast. The
+// engines are pure; this layer wires drivers + farms access and preserves
+// every honesty label (assumptions, provenance, stub/live basis).
+import { adviseRotation, type RotationAdvice } from './rotation/rotation.js';
+import {
+  assessPlantingWindow,
+  type PlantingWindowAdvice
+} from './planting-window/planting-window.js';
+import {
+  runWaterBalance,
+  type WaterBalanceSchedule
+} from './water-balance/water-balance.js';
+import { forecastYield, type YieldForecast } from './yield/yield-forecast.js';
 import {
   assertValidTrialObservation,
   trialCoverage,
@@ -649,6 +665,250 @@ export class AgronomyService {
       harvestRecords
     });
     return { ...score, plotId, windowDays: 90 };
+  }
+
+  /* ------------------ wave AG12: advisory innovations ------------------ */
+
+  /**
+   * F1 — rotation & intercropping advice computed from the plot's planting
+   * history (rules_v1, pending agronomist review — the engine's provenance
+   * record says so on every response).
+   */
+  async getRotationAdvice(
+    actor: User | null,
+    plotId: string
+  ): Promise<RotationAdvice & { plotId: string }> {
+    const user = requireUser(actor);
+    if (!this.farms) {
+      throw new ServiceUnavailableException('farms service unavailable in this deployment');
+    }
+    await this.farms.getPlot(user, plotId); // ownership/visibility check
+    const plantings = await this.farms.listPlantings(user, plotId);
+    const advice = adviseRotation(
+      plantings.map((p) => ({ crop: p.crop, plantedAt: p.plantedAt }))
+    );
+    return { ...advice, plotId };
+  }
+
+  /**
+   * F3 — planting-window advisor: rainfall-onset detection over the 7-day
+   * forecast wrapped in the zone's wet-season calendar. Onset comes only
+   * from the forecast horizon; on the stub driver the calendar is served
+   * with an explicit UNVERIFIED note.
+   */
+  async getPlantingWindowAdvice(
+    actor: User | null,
+    lat: number,
+    long: number,
+    crop: string
+  ): Promise<PlantingWindowAdvice & { basis: 'live' | 'stub'; source: string }> {
+    requireUser(actor);
+    const zone = zoneForLatitude(lat);
+    const fc = await this.forecast(lat, long, 7);
+    const daily: DailyRainPoint[] = fc.days.map((d) => ({
+      date: d.date,
+      precipitationMm: d.precipitationMm
+    }));
+    const referenceDate = fc.days[0]?.date ?? new Date().toISOString().slice(0, 10);
+    const advice = assessPlantingWindow({
+      crop,
+      zone,
+      daily,
+      referenceDate,
+      forecastBasis: fc.basis
+    });
+    if (advice.status === 'unavailable' && advice.reason === 'unknown_crop') {
+      throw new BadRequestException(advice.notes[0] ?? `unsupported crop '${crop}'`);
+    }
+    return { ...advice, basis: fc.basis, source: fc.source };
+  }
+
+  /**
+   * F4 — daily soil water-balance irrigation schedule (FAO-56 bucket
+   * model). ETc per day from the forecast (provider ETo preferred, local
+   * PM fallback); soil texture comes from the soil driver when available —
+   * otherwise loam is ASSUMED and labelled `assumed_default_texture`; a
+   * missing depletion reading is labelled `assumed_full_profile`.
+   */
+  async getWaterBalanceSchedule(
+    actor: User | null,
+    lat: number,
+    long: number,
+    crop: string,
+    plantedAt: string,
+    currentDepletionMm?: number
+  ): Promise<
+    WaterBalanceSchedule & {
+      basis: 'live' | 'stub';
+      source: string;
+      etoSource: 'open-meteo' | 'fao56-pm' | 'mixed';
+    }
+  > {
+    requireUser(actor);
+    if (!cropCoefficient(crop)) {
+      throw new BadRequestException(
+        `unsupported crop '${crop}' — supported: ${CROP_COEFFICIENTS.map((c) => c.crop).join(', ')}`
+      );
+    }
+    const plantedMs = Date.parse(plantedAt);
+    if (!Number.isFinite(plantedMs)) {
+      throw new BadRequestException('plantedAt must be an ISO date');
+    }
+    const zone = zoneForLatitude(lat);
+    const fc = await this.forecast(lat, long, 7);
+    const daysSincePlanting = Math.max(
+      0,
+      Math.floor((Date.parse(fc.days[0]?.date ?? plantedAt) - plantedMs) / 86_400_000)
+    );
+    // Texture is an enhancement, not a gate: on any soil-driver failure
+    // the engine assumes loam and LABELS the assumption.
+    let texture: TextureClass | undefined;
+    try {
+      const profile = await this.soil().profile(lat, long);
+      texture = profile.texture === 'unknown' ? undefined : profile.texture;
+    } catch {
+      texture = undefined;
+    }
+    const schedule = runWaterBalance({
+      crop,
+      zone,
+      texture,
+      initialDepletionMm: currentDepletionMm,
+      daysSincePlanting,
+      days: fc.days.map((d) => ({
+        date: d.date,
+        etoMm:
+          d.etoMm ??
+          dailyEto({
+            latitudeDeg: fc.latitude,
+            julianDay: julianDay(d.date),
+            elevationM: fc.elevationM,
+            tempMaxC: d.tempMaxC,
+            tempMinC: d.tempMinC,
+            rhMeanPercent: d.rhMeanPercent,
+            wind10mMs: d.windMaxKmh / 3.6,
+            shortwaveMjM2Day: d.shortwaveMjM2Day
+          }),
+        rainMm: d.precipitationMm
+      }))
+    });
+    if ('error' in schedule) {
+      throw new BadRequestException(
+        `unsupported crop '${crop}' — supported: ${schedule.supported.join(', ')}`
+      );
+    }
+    const providerDays = fc.days.filter((d) => d.etoMm !== undefined).length;
+    const etoSource =
+      providerDays === fc.days.length
+        ? ('open-meteo' as const)
+        : providerDays === 0
+          ? ('fao56-pm' as const)
+          : ('mixed' as const);
+    return { ...schedule, basis: fc.basis, source: fc.source, etoSource };
+  }
+
+  /**
+   * F5 — pre-harvest yield forecast for the plot's most recent active
+   * planting: literature base × zone multiplier × bounded, explainable
+   * late-planting / water-stress / live-NDVI factors. Confidence is LOW
+   * and notAContract — planning guidance for the farmer and aggregation
+   * conversations, never a purchase commitment.
+   */
+  async getYieldForecast(
+    actor: User | null,
+    plotId: string
+  ): Promise<
+    YieldForecast & {
+      plotId: string;
+      plantingId: string;
+      plantedAt: string;
+      plotSizeHectares: number;
+      plotEstimateTonnes: { low: number; mid: number; high: number };
+    }
+  > {
+    const user = requireUser(actor);
+    if (!this.farms) {
+      throw new ServiceUnavailableException('farms service unavailable in this deployment');
+    }
+    const plot = await this.farms.getPlot(user, plotId);
+    const plantings = await this.farms.listPlantings(user, plotId);
+    const planting = plantings
+      .filter((p) => p.status === 'growing' || p.status === 'partially_harvested')
+      .sort((a, b) => b.plantedAt.localeCompare(a.plantedAt))[0];
+    if (!planting) {
+      throw new BadRequestException(
+        'no active (growing) planting on this plot — a yield forecast needs a growing crop'
+      );
+    }
+    const zone = zoneForLatitude(plot.centroidLat);
+
+    // Late planting vs the zone-narrowed season window (AG2 calendar).
+    let latePlantingDays = 0;
+    const rule = findCropRule(planting.crop);
+    const zoned = rule ? zonedCropRule(rule, zone) : undefined;
+    if (zoned) {
+      const plantedMs = Date.parse(planting.plantedAt);
+      const seasonEndMs = Date.UTC(new Date(plantedMs).getUTCFullYear(), zoned.seasonEndMonth, 0);
+      latePlantingDays = Math.max(0, Math.floor((plantedMs - seasonEndMs) / 86_400_000));
+    }
+
+    // Water stress days from the F4 schedule (same ETc bucket model). On
+    // any forecast failure the factor is simply omitted (0 stress days).
+    let waterStressDays: number;
+    try {
+      const schedule = await this.getWaterBalanceSchedule(
+        user,
+        plot.centroidLat,
+        plot.centroidLong,
+        planting.crop,
+        planting.plantedAt
+      );
+      waterStressDays = schedule.stressDays;
+    } catch {
+      waterStressDays = 0;
+    }
+
+    // NDVI ratio only from a LIVE driver — omitted entirely on the stub.
+    let ndviRatio: number | undefined;
+    try {
+      const series = await this.ndvi().series(plot.centroidLat, plot.centroidLong, 60);
+      if (series.basis === 'live' && series.points.length >= 4) {
+        const recent = series.points.slice(-3);
+        const baseline = series.points.slice(0, -3);
+        const recentMean = recent.reduce((s, p) => s + p.ndvi, 0) / recent.length;
+        const baselineMean = baseline.reduce((s, p) => s + p.ndvi, 0) / baseline.length;
+        if (baselineMean > 0) {
+          ndviRatio = recentMean / baselineMean;
+        }
+      }
+    } catch {
+      ndviRatio = undefined;
+    }
+
+    const forecast = forecastYield({
+      crop: planting.crop,
+      zone,
+      latePlantingDays,
+      waterStressDays,
+      ndviRatio
+    });
+    if ('error' in forecast) {
+      throw new BadRequestException(
+        `no yield model for '${planting.crop}' — supported: ${forecast.supported.join(', ')}`
+      );
+    }
+    return {
+      ...forecast,
+      plotId,
+      plantingId: planting.id,
+      plantedAt: planting.plantedAt,
+      plotSizeHectares: plot.sizeHectares,
+      plotEstimateTonnes: {
+        low: round2(forecast.lowTHa * plot.sizeHectares),
+        mid: round2(forecast.midTHa * plot.sizeHectares),
+        high: round2(forecast.highTHa * plot.sizeHectares)
+      }
+    };
   }
 
   /* ----------------- wave AG4: field-calibration capture ---------------- */
