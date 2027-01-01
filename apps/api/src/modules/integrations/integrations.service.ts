@@ -27,6 +27,7 @@ import {
   type MoodleClient
 } from './drivers/bridge.clients.js';
 import { createEmailDriver, type EmailDriver } from './drivers/email.drivers.js';
+import { ProviderConfigError } from './drivers/http.js';
 import {
   createPaymentDriver,
   verifyFlutterwaveSignature,
@@ -39,7 +40,8 @@ import { createSmsDriver, type SmsDriver } from './drivers/sms.drivers.js';
 import { createWeatherProvider, type WeatherProvider } from './drivers/weather.drivers.js';
 import {
   createWhatsAppDriver,
-  type Dialog360WhatsAppDriver
+  type Dialog360WhatsAppDriver,
+  type WhatsAppInteractiveListInput
 } from './drivers/whatsapp.drivers.js';
 
 /** Channels mapped to their provider adapter. */
@@ -154,6 +156,13 @@ export interface OutboundMessage {
   /** Email subject / push title / WhatsApp template name. */
   subject?: string;
   html?: string;
+  /**
+   * Wave AG8: inbound-session replies bypass the WhatsApp STOP opt-out
+   * gate. Meta's 24h customer-service window allows replying to a message
+   * the user just sent; the gate exists for PROACTIVE/template sends.
+   * Only the inbound conversation service sets this.
+   */
+  sessionReply?: boolean;
 }
 
 /** Live driver instances, keyed by provider name. */
@@ -396,6 +405,19 @@ export class IntegrationsService {
         note: 'In-app inbox delivery (notification record persisted locally)'
       };
     }
+    // Wave AG8 opt-out gate (Meta policy): a phone that replied STOP must
+    // not receive proactive/template sends — every notification pipeline
+    // funnels through here, so this is the single choke point. Inbound
+    // session replies (sessionReply) bypass it by design.
+    if (channel === 'whatsapp' && !message.sessionReply && (await this.isWhatsAppOptedOut(message.to))) {
+      return {
+        delivered: false,
+        provider,
+        driver: adapter?.driver ?? 'stub',
+        providerRef: `whatsapp-optout-${Date.now()}`,
+        note: 'recipient opted out (STOP) — message suppressed'
+      };
+    }
     if (!adapter || adapter.driver === 'stub') {
       return stubDelivery(provider, adapter?.driver ?? 'stub', channel);
     }
@@ -434,6 +456,76 @@ export class IntegrationsService {
       throw new Error(`Live driver for provider '${provider}' is unavailable`);
     }
     return driver;
+  }
+
+  /**
+   * WhatsApp STOP opt-out check (wave AG8): the KV flag is keyed by phone
+   * in both the raw and the +-prefixed variant (inbound senders arrive
+   * without the prefix, outbound notifications usually carry it). No KV
+   * store wired → no opt-outs recorded → nothing is gated.
+   */
+  private async isWhatsAppOptedOut(to: string): Promise<boolean> {
+    if (!this.kv) {
+      return false;
+    }
+    // Normalise first: keys exist in the raw and +-prefixed variants, so a
+    // leading '+' must not double up ('++…' never matches).
+    const raw = to.startsWith('+') ? to.slice(1) : to;
+    return (
+      (await this.kv.get(`wa:optout:${raw}`)) !== undefined ||
+      (await this.kv.get(`wa:optout:+${raw}`)) !== undefined
+    );
+  }
+
+  /**
+   * True when the live 360dialog driver is configured — interactive lists
+   * and media downloads exist only on the live path (wave AG8).
+   */
+  whatsAppInteractiveAvailable(): boolean {
+    return this.whatsappDriver() !== undefined;
+  }
+
+  /**
+   * Sends a tap-friendly interactive list (wave AG8). The STOP opt-out
+   * gate applies exactly like text sends. Stub configuration returns an
+   * honest not-sent result so callers fall back to plain text.
+   */
+  async deliverWhatsAppInteractive(input: WhatsAppInteractiveListInput): Promise<DeliveryResult> {
+    const adapter = this.get('whatsapp');
+    if (await this.isWhatsAppOptedOut(input.to)) {
+      return {
+        delivered: false,
+        provider: 'whatsapp',
+        driver: adapter.driver,
+        providerRef: `whatsapp-optout-${Date.now()}`,
+        note: 'recipient opted out (STOP) — interactive list suppressed'
+      };
+    }
+    const driver = this.whatsappDriver();
+    if (!driver) {
+      const stub = stubDelivery('whatsapp', adapter.driver, 'whatsapp');
+      return {
+        ...stub,
+        note: `${stub.note} — interactive lists require the live 360dialog driver`
+      };
+    }
+    return driver.sendInteractiveList(input);
+  }
+
+  /**
+   * Downloads inbound WhatsApp media as base64 (wave AG8 pest-photo
+   * flow). Fail-closed: the stub driver has no media endpoint, so this
+   * throws ProviderConfigError instead of fabricating bytes.
+   */
+  async downloadWhatsAppMedia(mediaId: string): Promise<string> {
+    const driver = this.whatsappDriver();
+    if (!driver) {
+      throw new ProviderConfigError('whatsapp', [
+        'WHATSAPP_DRIVER=sandbox|production',
+        'WHATSAPP_360DIALOG_API_KEY'
+      ]);
+    }
+    return driver.downloadMedia(mediaId);
   }
 
   /**
