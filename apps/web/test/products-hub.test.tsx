@@ -7,6 +7,7 @@ import { en } from '@/lib/i18n/dictionaries/en';
 import { ha } from '@/lib/i18n/dictionaries/ha';
 import { yo } from '@/lib/i18n/dictionaries/yo';
 import { ig } from '@/lib/i18n/dictionaries/ig';
+import { pcm } from '@/lib/i18n/dictionaries/pcm';
 import { ProductsHub } from '@/components/products-hub';
 import ProductsPage from '@/app/products/page';
 import { ALL_PRODUCTS, PRODUCT_GROUPS } from '@/lib/products';
@@ -116,10 +117,15 @@ describe('/products hub', () => {
     expect(h1?.textContent).toBe('All products');
   });
 
-  it('ha/yo/ig scaffolds stay empty (no machine translation)', () => {
-    expect(Object.keys(ha)).toHaveLength(0);
-    expect(Object.keys(yo)).toHaveLength(0);
-    expect(Object.keys(ig)).toHaveLength(0);
+  it('ha/yo/ig/pcm dictionaries are filled (wave AG6) and cover the hub copy', () => {
+    // Wave AG6 doctrine: the farmer-facing subset is translated
+    // (machine-assisted, pending native-speaker review); untranslated
+    // sections keep falling back to English at runtime.
+    for (const dict of [ha, yo, ig, pcm]) {
+      expect(Object.keys(dict).length).toBeGreaterThan(0);
+      expect(dict.products?.items?.farms?.title).toBeTruthy();
+      expect(dict.products?.items?.farms?.desc).toBeTruthy();
+    }
   });
 
   it('hub has no axe violations', async () => {
