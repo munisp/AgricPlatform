@@ -293,6 +293,84 @@ export class AgronomyController {
     return { data: await this.agronomy.getCreditReadiness(actor, plotId) };
   }
 
+  @Get('rotation/:plotId')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Rotation & intercropping advice from the plot\'s planting history (crop-family rotation risk, next-family crops, Nigerian intercrop pairs). Rules v1, pending agronomist review.'
+  })
+  async rotationAdvice(@Param('plotId') plotId: string, @CurrentUser() actor: User | null) {
+    return { data: await this.agronomy.getRotationAdvice(actor, plotId) };
+  }
+
+  @Get('planting-window')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Planting-window advisor: rainfall-onset detection over the 7-day forecast inside the zone wet-season calendar (upcoming/open/closing/closed). Onset unverified on the stub driver — labelled.'
+  })
+  async plantingWindow(
+    @CurrentUser() actor: User | null,
+    @Query('lat') lat?: string,
+    @Query('long') long?: string,
+    @Query('crop') crop?: string
+  ) {
+    if (!crop) throw new BadRequestException('crop is required');
+    return {
+      data: await this.agronomy.getPlantingWindowAdvice(
+        actor,
+        parseCoordinate(lat, 'lat'),
+        parseCoordinate(long, 'long'),
+        crop
+      )
+    };
+  }
+
+  @Get('water-balance')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Daily soil water-balance irrigation schedule (FAO-56 bucket: TAW/RAW, stress days, irrigate-by date + net depth). Assumed texture/depletion are labelled.'
+  })
+  async waterBalance(
+    @CurrentUser() actor: User | null,
+    @Query('lat') lat?: string,
+    @Query('long') long?: string,
+    @Query('crop') crop?: string,
+    @Query('plantedAt') plantedAt?: string,
+    @Query('currentDepletionMm') currentDepletionMm?: string
+  ) {
+    if (!crop) throw new BadRequestException('crop is required');
+    if (!plantedAt) throw new BadRequestException('plantedAt is required (ISO date)');
+    const depletion =
+      currentDepletionMm === undefined || currentDepletionMm === ''
+        ? undefined
+        : Number(currentDepletionMm);
+    if (depletion !== undefined && (!Number.isFinite(depletion) || depletion < 0)) {
+      throw new BadRequestException('currentDepletionMm must be a non-negative number');
+    }
+    return {
+      data: await this.agronomy.getWaterBalanceSchedule(
+        actor,
+        parseCoordinate(lat, 'lat'),
+        parseCoordinate(long, 'long'),
+        crop,
+        plantedAt,
+        depletion
+      )
+    };
+  }
+
+  @Get('yield-forecast/:plotId')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Pre-harvest yield forecast for the plot\'s most recent active planting (literature base × zone × bounded late-planting/water-stress/live-NDVI factors). Low confidence, not a contract.'
+  })
+  async yieldForecast(@Param('plotId') plotId: string, @CurrentUser() actor: User | null) {
+    return { data: await this.agronomy.getYieldForecast(actor, plotId) };
+  }
+
   @Post('calibration/observations')
   @Authenticated()
   @ApiOperation({
