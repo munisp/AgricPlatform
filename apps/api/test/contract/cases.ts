@@ -5,6 +5,7 @@ import type {
   Course,
   CropPlanting,
   Enrolment,
+  FarmActivity,
   FarmExpense,
   FarmPlot,
   ForumTopic,
@@ -12,6 +13,7 @@ import type {
   MarketplaceListing,
   Opportunity,
   Order,
+  TrialObservation,
   User
 } from '@agric-platform/shared';
 import type { TopicFlag } from '../../src/database/seed-data.js';
@@ -20,6 +22,8 @@ import type { CertificateCriteria } from '../../src/database/repositories/certif
 import type { ConsentCriteria } from '../../src/database/repositories/consent.repository.js';
 import type { CourseCriteria } from '../../src/database/repositories/course.repository.js';
 import type { EnrolmentCriteria } from '../../src/database/repositories/enrolment.repository.js';
+import type { FarmActivityCriteria } from '../../src/database/repositories/farm-activity.repository.js';
+import type { TrialObservationCriteria } from '../../src/database/repositories/trial-observation.repository.js';
 import type {
   CropPlantingCriteria,
   FarmExpenseCriteria,
@@ -420,6 +424,75 @@ export function contractCases(
       matchCriteria: { category: 'seeds' } satisfies FarmExpenseCriteria,
       patch: { amountKobo: 175000 },
       assertPatched: (updated: FarmExpense) => expect(updated.amountKobo).toBe(175000)
+    },
+    // Wave AG4: farm activity log (farms.farm_activities, migration 128)
+    // + field trial observations (agronomy.trial_observations, migration
+    // 129). The activity FK parents are the pg suite's contract-parent
+    // plot/planting; the trial observation's only FK is identity.users,
+    // satisfied by 'contract-parent-farmer'.
+    {
+      name: 'farmActivity',
+      make: () => bind('farmActivity') as any,
+      primary: (): FarmActivity => ({
+        id: 'contract-activity-1',
+        plotId: 'contract-parent-plot',
+        plantingId: 'contract-parent-planting',
+        type: 'spraying',
+        activityDate: '2025-06-10T07:00:00.000Z',
+        materials: [{ name: 'Glyphosate', quantity: 1.5, unit: 'litres' }],
+        source: 'manual',
+        createdAt: '2025-06-10T08:00:00.000Z',
+        updatedAt: '2025-06-10T08:00:00.000Z',
+        version: 1
+      }),
+      secondary: (): FarmActivity => ({
+        id: 'contract-activity-2',
+        plotId: 'contract-parent-plot',
+        type: 'weeding',
+        activityDate: '2025-06-12T07:00:00.000Z',
+        materials: [],
+        source: 'agent',
+        createdAt: '2025-06-12T08:00:00.000Z',
+        updatedAt: '2025-06-12T08:00:00.000Z',
+        version: 1
+      }),
+      matchCriteria: { type: 'spraying' } satisfies FarmActivityCriteria,
+      patch: { notes: 'Calm morning, no drift', version: 2 },
+      assertPatched: (updated: FarmActivity) => {
+        expect(updated.notes).toBe('Calm morning, no drift');
+        expect(updated.version).toBe(2);
+      }
+    },
+    {
+      name: 'trialObservation',
+      make: () => bind('trialObservation') as any,
+      primary: (): TrialObservation => ({
+        id: 'contract-trial-1',
+        observerUserId: 'contract-parent-farmer',
+        state: 'Kaduna',
+        latitude: 11.08,
+        longitude: 7.72,
+        crop: 'maize',
+        measurement: 'kc_estimate',
+        value: 1.12,
+        observedAt: '2025-07-01T09:00:00.000Z',
+        createdAt: '2025-07-01T10:00:00.000Z'
+      }),
+      secondary: (): TrialObservation => ({
+        id: 'contract-trial-2',
+        observerUserId: 'contract-parent-farmer',
+        state: 'Kano',
+        latitude: 12.0,
+        longitude: 8.52,
+        crop: 'cowpea',
+        measurement: 'yield_kg',
+        value: 840,
+        observedAt: '2025-09-15T09:00:00.000Z',
+        createdAt: '2025-09-15T10:00:00.000Z'
+      }),
+      matchCriteria: { crop: 'maize' } satisfies TrialObservationCriteria,
+      patch: { value: 1.18 },
+      assertPatched: (updated: TrialObservation) => expect(updated.value).toBe(1.18)
     }
   ];
   return cases as Array<RepositoryContractCase<never, never>>;
