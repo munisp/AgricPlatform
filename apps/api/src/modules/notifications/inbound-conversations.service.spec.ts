@@ -6,6 +6,10 @@ import { InMemoryKeyValueStore } from '../../redis/key-value-store.js';
 import type { AdvisoryService } from '../advisory/advisory.service.js';
 import type { PriceWireService } from '../advisory/price-wire.service.js';
 import type { AgronomyService } from '../agronomy/agronomy.service.js';
+import type { CreditService } from '../credit/credit.service.js';
+import type { CreditSavingsService } from '../credit/savings.service.js';
+import type { LedgerService } from '../finance/ledger.service.js';
+import type { InputVouchersService } from '../input-vouchers/input-vouchers.service.js';
 import type { IntegrationsService } from '../integrations/integrations.service.js';
 import type { LearningService } from '../learning/learning.service.js';
 import type { MarketplaceService } from '../marketplace/marketplace.service.js';
@@ -91,6 +95,32 @@ function build() {
       fetchedAt: '2025-06-01'
     }))
   } as unknown as AgronomyService;
+  // Wave AG9 money ports — same shapes the USSD money node consumes.
+  const ledger = {
+    balance: vi.fn(async () => ({ balanceKobo: 2_500_000 }))
+  } as unknown as LedgerService;
+  const credit = {
+    listLoans: vi.fn(async () => [{ status: 'repaying' }, { status: 'completed' }])
+  } as unknown as CreditService;
+  const savings = {
+    getOwnAccount: vi.fn(async () => ({ balanceKobo: 750_000 }))
+  } as unknown as CreditSavingsService;
+  const vouchers = {
+    listVouchers: vi.fn(async () => [
+      {
+        distributedAt: '2025-05-01T00:00:00.000Z',
+        status: 'ISSUED',
+        expiresAt: '2099-01-01T00:00:00.000Z',
+        amountKobo: 5_000_000
+      },
+      {
+        distributedAt: '2025-05-01T00:00:00.000Z',
+        status: 'REDEEMED',
+        expiresAt: '2099-01-01T00:00:00.000Z',
+        amountKobo: 1_000_000
+      }
+    ])
+  } as unknown as InputVouchersService;
   const kv = new InMemoryKeyValueStore();
   const service = new InboundConversationsService(
     integrations,
@@ -104,9 +134,13 @@ function build() {
     undefined,
     undefined,
     priceWire,
-    agronomy
+    agronomy,
+    ledger,
+    credit,
+    savings,
+    vouchers
   );
-  return { service, integrations, users, marketplace, advisory, learning, events, profiles, kv, priceWire, agronomy };
+  return { service, integrations, users, marketplace, advisory, learning, events, profiles, kv, priceWire, agronomy, ledger, credit, savings, vouchers };
 }
 
 describe('InboundConversationsService', () => {
@@ -500,6 +534,131 @@ describe('InboundConversationsService', () => {
       await service.handleInbound([msg('m1', '+234826', '6')]);
       const r = await service.handleInbound([imageMsg('m2', '+234826', 'media-1')]);
       expect(r[0].reply).toContain('did not go through');
+    });
+  });
+
+  describe('wave AG9: my money (SMS-code gated)', () => {
+    function smsCode(integrations: IntegrationsService): string {
+      const calls = (integrations.deliverMessage as ReturnType<typeof vi.fn>).mock.calls;
+      const smsCall = calls.find(([channel]) => channel === 'sms');
+      expect(smsCall).toBeDefined();
+      return /code: (\d{6})/.exec((smsCall as [string, { text: string }])[1].text)![1];
+    }
+
+    it('walks request → wrong code → success with real balances, single-use', async () => {
+      const { service, users, integrations, kv } = build();
+      await users.create({
+        phone: '+234830',
+        fullName: 'Money Farmer',
+        roles: ['farmer'],
+        preferredLanguage: 'en'
+      });
+      const req = await service.handleInbound([msg('m1', '+234830', '7')]);
+      expect(req[0].action).toEqual({ type: 'money_request' });
+      expect(req[0].reply).toContain('6-digit code');
+      // The code went by SMS to the REGISTERED phone, and the flow opened.
+      expect(integrations.deliverMessage).toHaveBeenCalledWith(
+        'sms',
+        expect.objectContaining({ to: '+234830' })
+      );
+      expect(await kv.get('wa:flow:+234830')).toContain('await_code');
+      const code = smsCode(integrations);
+      const wrongCode = code === '000000' ? '000001' : '000000';
+      const wrong = await service.handleInbound([msg('m2', '+234830', wrongCode)]);
+      expect(wrong[0].reply).toContain('Wrong code');
+      expect(await kv.get('wa:money:attempts:+234830')).toBe('1');
+      const ok = await service.handleInbound([msg('m3', '+234830', code)]);
+      expect(ok[0].reply).toContain('Your money');
+      expect(ok[0].reply).toContain('Wallet: NGN 25,000');
+      expect(ok[0].reply).toContain('Vouchers: 1 ready');
+      expect(ok[0].reply).toContain('NGN 50,000');
+      expect(ok[0].reply).toContain('Savings: NGN 7,500');
+      expect(ok[0].reply).toContain('Active loans: 1');
+      // Single-use: challenge, attempts and flow are all cleared.
+      expect(await kv.get('wa:money:challenge:+234830')).toBeUndefined();
+      expect(await kv.get('wa:money:attempts:+234830')).toBeUndefined();
+      expect(await kv.get('wa:flow:+234830')).toBeUndefined();
+    });
+
+    it('locks after 3 wrong codes and tears the challenge down', async () => {
+      const { service, users, kv } = build();
+      await users.create({
+        phone: '+234831',
+        fullName: 'Lockout Farmer',
+        roles: ['farmer'],
+        preferredLanguage: 'en'
+      });
+      await service.handleInbound([msg('m1', '+234831', '7')]);
+      await service.handleInbound([msg('m2', '+234831', '111111')]);
+      await service.handleInbound([msg('m3', '+234831', '222222')]);
+      const locked = await service.handleInbound([msg('m4', '+234831', '333333')]);
+      expect(locked[0].reply).toContain('Too many wrong codes');
+      expect(await kv.get('wa:money:challenge:+234831')).toBeUndefined();
+      expect(await kv.get('wa:flow:+234831')).toBeUndefined();
+    });
+
+    it('answers honestly when the challenge expired', async () => {
+      const { service, users, kv } = build();
+      await users.create({
+        phone: '+234833',
+        fullName: 'Expiry Farmer',
+        roles: ['farmer'],
+        preferredLanguage: 'en'
+      });
+      await service.handleInbound([msg('m1', '+234833', '7')]);
+      // Age the challenge past its 10-minute TTL.
+      await kv.set(
+        'wa:money:challenge:+234833',
+        JSON.stringify({ codeHash: 'stale', expiresAt: Date.now() - 1000 }),
+        60_000
+      );
+      const r = await service.handleInbound([msg('m2', '+234833', '123456')]);
+      expect(r[0].reply).toContain('expired');
+      expect(await kv.get('wa:flow:+234833')).toBeUndefined();
+    });
+
+    it('re-prompts on a non-code answer inside the money flow', async () => {
+      const { service, users, kv } = build();
+      await users.create({
+        phone: '+234834',
+        fullName: 'Chatty Farmer',
+        roles: ['farmer'],
+        preferredLanguage: 'en'
+      });
+      await service.handleInbound([msg('m1', '+234834', '7')]);
+      const r = await service.handleInbound([msg('m2', '+234834', 'what is my balance')]);
+      expect(r[0].reply).toContain('6-digit code');
+      expect(await kv.get('wa:flow:+234834')).toContain('await_code');
+    });
+
+    it('asks unregistered senders to register before the money view', async () => {
+      const { service, integrations } = build();
+      const r = await service.handleInbound([msg('m1', '+234897', '7')]);
+      expect(r[0].reply).toContain('Register first');
+      // No code SMS is ever sent to an unknown number (no enumeration).
+      const smsCalls = (integrations.deliverMessage as ReturnType<typeof vi.fn>).mock.calls.filter(
+        ([channel]) => channel === 'sms'
+      );
+      expect(smsCalls).toHaveLength(0);
+    });
+
+    it('echoes the code with a DEV marker when SMS is stub (non-production)', async () => {
+      const { service, users, integrations } = build();
+      await users.create({
+        phone: '+234835',
+        fullName: 'Stub Sms Farmer',
+        roles: ['farmer'],
+        preferredLanguage: 'en'
+      });
+      (integrations.deliverMessage as ReturnType<typeof vi.fn>).mockImplementation(
+        async (channel: string) =>
+          channel === 'sms' ? { delivered: false, driver: 'stub' } : { delivered: true }
+      );
+      const req = await service.handleInbound([msg('m1', '+234835', '7')]);
+      expect(req[0].reply).toContain('DEV stub SMS — code');
+      const code = /code (\d{6})/.exec(req[0].reply)![1];
+      const ok = await service.handleInbound([msg('m2', '+234835', code)]);
+      expect(ok[0].reply).toContain('Your money');
     });
   });
 
