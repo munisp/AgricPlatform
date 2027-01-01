@@ -302,10 +302,10 @@ export const VSLA_MEMBER_REPOSITORY = Symbol('VSLA_MEMBER_REPOSITORY');
 export const VSLA_CYCLE_REPOSITORY = Symbol('VSLA_CYCLE_REPOSITORY');
 export const VSLA_CONTRIBUTION_REPOSITORY = Symbol('VSLA_CONTRIBUTION_REPOSITORY');
 export const VSLA_SHARE_OUT_REPOSITORY = Symbol('VSLA_SHARE_OUT_REPOSITORY');
-export const VSLA_LOAN_REPOSITORY = Symbol('VSLA_LOAN_REPOSITORY');
-export const VSLA_LOAN_REPAYMENT_REPOSITORY = Symbol('VSLA_LOAN_REPAYMENT_REPOSITORY');
 // Persisted close-cycle distribution plan (stage-24 audit A4-4 crash-resume).
 export const VSLA_SHARE_OUT_PLAN_REPOSITORY = Symbol('VSLA_SHARE_OUT_PLAN_REPOSITORY');
+export const VSLA_LOAN_REPOSITORY = Symbol('VSLA_LOAN_REPOSITORY');
+export const VSLA_LOAN_REPAYMENT_REPOSITORY = Symbol('VSLA_LOAN_REPAYMENT_REPOSITORY');
 // FP-2 W2 V-48: VSLA meetings + dual-attested cash-count declarations
 // (physical lockbox vs ledger reconciliation), schema vsla_carbon (091).
 export const VSLA_MEETING_REPOSITORY = Symbol('VSLA_MEETING_REPOSITORY');
