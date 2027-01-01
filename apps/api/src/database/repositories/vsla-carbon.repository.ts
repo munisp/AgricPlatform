@@ -1,4 +1,5 @@
 import { ConflictException } from '@nestjs/common';
+import type { DomainEvent } from '../../core/domain-events.service.js';
 import type { LedgerPostingTx } from './ledger.repository.js';
 
 /**
@@ -359,8 +360,29 @@ export interface VslaContributionRepository {
   find(criteria: VslaContributionCriteria): Promise<VslaContributionRecord[]>;
 }
 
+/** Wave AG5: result of the replay-safe share-out insert. */
+export interface CreateShareOutResult {
+  record: VslaShareOutRecord;
+  /** False when the (cycleId, memberId) row already existed (crash-resume). */
+  inserted: boolean;
+}
+
 export interface VslaShareOutRepository {
+  /** True when createIfAbsent persists the outbox event in-tx (pg). */
+  readonly transactionalOutbox?: boolean;
   create(record: VslaShareOutRecord): Promise<VslaShareOutRecord>;
+  /**
+   * Wave AG5: insert-if-absent keyed by the (cycle_id, member_id)
+   * uniqueness. On PostgreSQL, when the row is inserted and an outbox
+   * event is passed, the event commits in the SAME transaction — so the
+   * cycle-closed event can neither be lost after the payout row commits
+   * nor duplicated by a crash-resume replay (an adopted existing row emits
+   * nothing; the original event row is delivered by the sweeper).
+   */
+  createIfAbsent(
+    record: VslaShareOutRecord,
+    outboxEvent?: DomainEvent
+  ): Promise<CreateShareOutResult>;
   find(criteria: VslaShareOutCriteria): Promise<VslaShareOutRecord[]>;
 }
 
@@ -690,6 +712,19 @@ export class InMemoryVslaShareOutRepository implements VslaShareOutRepository {
     }
     this.items.set(record.id, structuredClone(record));
     return structuredClone(record);
+  }
+
+  async createIfAbsent(record: VslaShareOutRecord): Promise<CreateShareOutResult> {
+    // Check-and-set in one synchronous tick (the in-memory UNIQUE mirror);
+    // the outbox event is ignored here — the caller persists it itself when
+    // the repository lacks transactionalOutbox.
+    for (const existing of this.items.values()) {
+      if (existing.cycleId === record.cycleId && existing.memberId === record.memberId) {
+        return { record: structuredClone(existing), inserted: false };
+      }
+    }
+    this.items.set(record.id, structuredClone(record));
+    return { record: structuredClone(record), inserted: true };
   }
 
   async find(criteria: VslaShareOutCriteria): Promise<VslaShareOutRecord[]> {
