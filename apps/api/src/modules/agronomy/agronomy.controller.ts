@@ -200,4 +200,147 @@ export class AgronomyController {
   async geoidStatus(@CurrentUser() actor: User | null) {
     return { data: await this.agronomy.geoidStatus(actor) };
   }
+
+  /* --------------------------- wave AG4 -------------------------------- */
+
+  @Get('soil/profile')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Soil profile (texture, pH, organic carbon, water capacity) for a point. Live ISRIC SoilGrids by default; AGRONOMY_SOIL_DRIVER=stub selects the simulated fixture.'
+  })
+  async soilProfile(
+    @CurrentUser() actor: User | null,
+    @Query('lat') lat?: string,
+    @Query('long') long?: string
+  ) {
+    return {
+      data: await this.agronomy.getSoilProfile(
+        actor,
+        parseCoordinate(lat, 'lat'),
+        parseCoordinate(long, 'long')
+      )
+    };
+  }
+
+  @Get('weather/seasonal-outlook')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Multi-month seasonal outlook (Open-Meteo ECMWF SEAS5). Honest low-skill labelling — planning hints, not forecasts.'
+  })
+  async seasonalOutlook(
+    @CurrentUser() actor: User | null,
+    @Query('lat') lat?: string,
+    @Query('long') long?: string,
+    @Query('months') months?: string
+  ) {
+    return {
+      data: await this.agronomy.getSeasonalOutlook(
+        actor,
+        parseCoordinate(lat, 'lat'),
+        parseCoordinate(long, 'long'),
+        months ? Math.min(Math.max(Number(months) || 6, 1), 6) : 6
+      )
+    };
+  }
+
+  @Get('ndvi/plot-health')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'NDVI vegetation-index series + crop-health assessment. Stub driver by default (no keyless live NDVI source); configure AGRONOMY_NDVI_* for live satellite data.'
+  })
+  async ndviHealth(
+    @CurrentUser() actor: User | null,
+    @Query('lat') lat?: string,
+    @Query('long') long?: string,
+    @Query('days') days?: string
+  ) {
+    return {
+      data: await this.agronomy.getNdviHealth(
+        actor,
+        parseCoordinate(lat, 'lat'),
+        parseCoordinate(long, 'long'),
+        days ? Math.min(Math.max(Number(days) || 60, 10), 180) : 60
+      )
+    };
+  }
+
+  @Post('pest/diagnose')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Pest image diagnosis (advisory, never authoritative). Stub driver returns an honest non-diagnosis until a live vision provider is configured.'
+  })
+  async diagnosePest(
+    @CurrentUser() actor: User | null,
+    @Body() body: { imageRef?: string; imageBase64?: string; crop?: string }
+  ) {
+    return { data: await this.agronomy.diagnosePestImage(actor, body ?? {}) };
+  }
+
+  @Get('credit-readiness')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Agronomy telemetry credit-readiness score for a plot (0-100 with factor breakdown). Advisory signal only — never an automated lending decision.'
+  })
+  async creditReadiness(@CurrentUser() actor: User | null, @Query('plotId') plotId?: string) {
+    if (!plotId) {
+      throw new BadRequestException('plotId is required');
+    }
+    return { data: await this.agronomy.getCreditReadiness(actor, plotId) };
+  }
+
+  @Post('calibration/observations')
+  @Authenticated()
+  @ApiOperation({
+    summary:
+      'Record a field trial observation (Nigerian calibration programme). Idempotent on a client-supplied id. Observations are evidence; calibration advances only via human review.'
+  })
+  async recordTrialObservation(
+    @CurrentUser() actor: User | null,
+    @Body() body: Record<string, unknown>
+  ) {
+    return {
+      data: await this.agronomy.recordTrialObservation(actor, (body ?? {}) as never)
+    };
+  }
+
+  @Get('calibration/observations')
+  @Authenticated()
+  @ApiOperation({ summary: "List the caller's own field trial observations." })
+  async listTrialObservations(
+    @CurrentUser() actor: User | null,
+    @Query('crop') crop?: string,
+    @Query('measurement') measurement?: string,
+    @Query('state') state?: string
+  ) {
+    return {
+      data: await this.agronomy.listTrialObservations(actor, {
+        ...(crop ? { crop } : {}),
+        ...(measurement ? { measurement: measurement as never } : {}),
+        ...(state ? { state } : {})
+      })
+    };
+  }
+
+  @Get('calibration/coverage')
+  @Authenticated()
+  @ApiOperation({
+    summary: 'Calibration evidence coverage matrix (observations by crop+measurement).'
+  })
+  async trialCoverage(@CurrentUser() actor: User | null) {
+    return { data: await this.agronomy.getTrialCoverage(actor) };
+  }
+
+  @Get('integrations/status')
+  @Authenticated()
+  @ApiOperation({
+    summary: 'Consolidated honest status of every agronomy driver port (weather, geoid, soil, seasonal, NDVI, pest diagnosis).'
+  })
+  async integrationsStatus(@CurrentUser() actor: User | null) {
+    return { data: await this.agronomy.integrationsStatus(actor) };
+  }
 }
