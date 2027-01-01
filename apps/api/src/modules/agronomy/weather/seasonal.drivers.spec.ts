@@ -12,7 +12,9 @@ describe('StubSeasonalDriver', () => {
     const driver = new StubSeasonalDriver();
     const a = await driver.outlook(6.52, 3.37, 9);
     const b = await driver.outlook(6.52, 3.37, 9);
-    expect(a).toEqual(b);
+    // fetchedAt is a wall-clock stamp — the determinism contract covers the
+    // outlook data, not the read time (a 1ms straddle used to flake CI).
+    expect({ ...a, fetchedAt: '' }).toEqual({ ...b, fetchedAt: '' });
     expect(a.months).toHaveLength(6);
     expect(a.basis).toBe('stub');
     expect(a.skill).toBe('low');
