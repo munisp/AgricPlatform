@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AdvisoryModule } from '../advisory/advisory.module.js';
+import { AgronomyModule } from '../agronomy/agronomy.module.js';
 import { IntegrationsModule } from '../integrations/integrations.module.js';
 import { LearningModule } from '../learning/learning.module.js';
 import { MarketplaceModule } from '../marketplace/marketplace.module.js';
@@ -17,6 +18,9 @@ import { createExpoPushDriver, EXPO_PUSH_TOKEN } from './push.driver.js';
   imports: [
     IntegrationsModule,
     AdvisoryModule,
+    // Wave AG8: pest photo check over WhatsApp rides the agronomy
+    // pest-diagnosis port (AgronomyModule imports only FarmsModule — no cycle).
+    AgronomyModule,
     LearningModule,
     MarketplaceModule,
     // Wave P6b: listing location state comes from the member profile.
