@@ -16,7 +16,11 @@ import {
   ORDER_REPOSITORY
 } from '../../database/persistence.tokens.js';
 import type { ListingRepository } from '../../database/repositories/listing.repository.js';
-import type { OrderRepository } from '../../database/repositories/order.repository.js';
+import type {
+  AtomicListingCheckoutRepository,
+  OrderRepository,
+  PlaceOrderPromotionInput
+} from '../../database/repositories/order.repository.js';
 import type {
   AtomicVariantCheckoutRepository,
   ListingVariantRepository,
@@ -149,14 +153,45 @@ export class CheckoutService {
     };
     let created: Order;
     let extensionPersisted = false;
+    let promotionsRecorded = false;
+    // Wave AG5: the event travels INSIDE the checkout transaction on pg
+    // (transactional outbox) — it can no longer be lost between the order
+    // commit and a post-commit outbox append.
+    const event = this.events.build(
+      'marketplace.order.placed',
+      {
+        orderId: order.id,
+        listingId: input.listingId,
+        variantId,
+        channel: extension.channel,
+        totalNaira,
+        discountKobo: settledDiscountKobo,
+        escrowRequired: order.escrowRequired
+      },
+      actor.id
+    );
+    const promotionInputs: PlaceOrderPromotionInput[] = evaluation.applied.map((item) => ({
+      promotionId: item.promotionId,
+      redemptionId: newId('redemption'),
+      discountKobo: item.discountKobo
+    }));
+    let eventCarrier: { transactionalOutbox?: boolean } | undefined;
     const atomicVariants = this.variants as ListingVariantRepository &
       Partial<AtomicVariantCheckoutRepository>;
+    const atomicListing = this.orders as OrderRepository &
+      Partial<AtomicListingCheckoutRepository>;
     if (variantId && typeof atomicVariants.placeVariantOrder === 'function') {
-      // pg path (G8): conditional decrement + order insert + extension
-      // insert commit in ONE transaction — all-or-nothing, no compensation
-      // window that can leak stock on a mid-path crash.
-      created = await atomicVariants.placeVariantOrder(order, extension);
+      // pg path (G8 + wave AG5): conditional decrement + order insert +
+      // extension insert + promotion increments/redemptions + outbox event
+      // commit in ONE transaction — all-or-nothing, no compensation window
+      // that can leak stock, strand rows, or lose a promo on a crash.
+      created = await atomicVariants.placeVariantOrder(order, extension, {
+        promotions: promotionInputs,
+        outboxEvent: event
+      });
       extensionPersisted = true;
+      promotionsRecorded = true;
+      eventCarrier = atomicVariants;
     } else if (variantId) {
       // In-memory path: decrementStock is a synchronous check-and-set, so
       // the decrement→insert sequence cannot interleave; a failed insert
@@ -168,15 +203,30 @@ export class CheckoutService {
         await this.variants.restock(variantId, input.quantity);
         throw error;
       }
+    } else if (typeof atomicListing.placeOrderAtomic === 'function') {
+      // pg listing-level path (wave AG5): the full checkout — decrement,
+      // order, extension, promotions, event — in ONE transaction.
+      created = await atomicListing.placeOrderAtomic({
+        order,
+        extension,
+        promotions: promotionInputs,
+        outboxEvent: event
+      });
+      extensionPersisted = true;
+      promotionsRecorded = true;
+      eventCarrier = atomicListing;
     } else {
-      // Listing-level orders use the existing atomic decrement+insert path.
+      // In-memory listing-level path: synchronous check-and-set + defensive
+      // compensation below.
       created = await this.orders.placeOrder(order);
     }
     try {
       if (!extensionPersisted) {
         await this.extensions.create(extension);
       }
-      await this.recordApplied(created.id, evaluation.applied);
+      if (!promotionsRecorded) {
+        await this.recordApplied(created.id, evaluation.applied);
+      }
     } catch (error) {
       // Compensation: release the stock held for this order and drop the
       // order (and extension, when it already committed) so a failed
@@ -192,19 +242,13 @@ export class CheckoutService {
       }
       throw error;
     }
-    await this.events.publish(
-      'marketplace.order.placed',
-      {
-        orderId: created.id,
-        listingId: input.listingId,
-        variantId,
-        channel: extension.channel,
-        totalNaira,
-        discountKobo: settledDiscountKobo,
-        escrowRequired: created.escrowRequired
-      },
-      actor.id
-    );
+    if (eventCarrier?.transactionalOutbox) {
+      // pg path: the event already committed in the same transaction via the
+      // outbox; fan out post-commit only.
+      this.events.emit(event);
+    } else {
+      await this.events.persist(event);
+    }
     return { order: created, extension, evaluation };
   }
 
