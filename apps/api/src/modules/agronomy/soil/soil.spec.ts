@@ -38,7 +38,9 @@ describe('StubSoilDriver', () => {
     const driver = new StubSoilDriver();
     const a = await driver.profile(6.52, 3.37);
     const b = await driver.profile(6.52, 3.37);
-    expect(a).toEqual(b);
+    // fetchedAt is a wall-clock stamp — the determinism contract covers the
+    // profile data, not the read time (a 1ms straddle used to flake CI).
+    expect({ ...a, fetchedAt: '' }).toEqual({ ...b, fetchedAt: '' });
     expect(a.basis).toBe('stub');
     expect(a.source).toBe('simulated-fixture');
     expect(a.clayPct + a.sandPct + a.siltPct).toBeCloseTo(100, 0);
