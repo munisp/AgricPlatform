@@ -1,11 +1,23 @@
 /**
- * WhatsApp guided-chat workflows (wave P5b) — pure, deterministic state
- * machines over inbound text. The conversation service
+ * WhatsApp guided-chat workflows (waves P5b + AG8) — pure, deterministic
+ * state machines over inbound text. The conversation service
  * (inbound-conversations.service.ts) owns persistence (KV store, 24h TTL),
- * user resolution and action execution; these functions only decide the
- * next prompt. Workflow state is serialisable JSON so it round-trips
- * through Redis unchanged.
+ * user resolution, media downloads and action execution; these functions
+ * only decide the next prompt. Workflow state is serialisable JSON so it
+ * round-trips through Redis unchanged.
+ *
+ * Wave AG8: every farmer-facing string resolves through the waT() prompt
+ * tables (whatsapp-i18n.ts) — the router takes the sender's language and
+ * the whole conversation runs in en/ha/yo/ig/pcm. Menu gained market
+ * prices (3), order status (4), weather (5), pest photo (6) and language
+ * (0); STOP/START opt-out commands are global actions (Meta policy).
  */
+import {
+  WA_LANGUAGE_OPTIONS,
+  waT,
+  waText,
+  type WaLanguageCode
+} from './whatsapp-i18n.js';
 
 export type WaFlow =
   | {
@@ -16,7 +28,19 @@ export type WaFlow =
       priceNaira?: number;
       lga?: string;
     }
-  | { kind: 'advisory'; step: 'crop' | 'state'; crop?: string };
+  | { kind: 'advisory'; step: 'crop' | 'state'; crop?: string }
+  | {
+      kind: 'price';
+      step: 'commodity' | 'market';
+      /** Service-injected: commodity choices shown to the sender. */
+      commodities?: string[];
+      commodity?: string;
+      /** Service-injected: market choices for the chosen commodity. */
+      markets?: string[];
+    }
+  | { kind: 'weather'; step: 'state' }
+  | { kind: 'language'; step: 'pick' }
+  | { kind: 'pest'; step: 'await_photo' };
 
 export type WaAction =
   | {
@@ -28,7 +52,16 @@ export type WaAction =
       lga: string;
     }
   | { type: 'advisory_request'; crop: string; state: string }
-  | { type: 'confirm_action'; code: string };
+  | { type: 'confirm_action'; code: string }
+  /** Wave AG8 actions (executed by the service, never by the router). */
+  | { type: 'price_menu' }
+  | { type: 'price_markets'; commodity: string }
+  | { type: 'price_quote'; commodity: string; market: string }
+  | { type: 'orders_status' }
+  | { type: 'weather_now'; state: string }
+  | { type: 'set_language'; lang: WaLanguageCode }
+  | { type: 'opt_out' }
+  | { type: 'opt_in' };
 
 export interface WaTurn {
   /** Next workflow state; undefined ends/clears the workflow. */
@@ -38,10 +71,9 @@ export interface WaTurn {
   action?: WaAction;
 }
 
-export const WA_MENU =
-  'Welcome to AgricPlatform. Reply:\n1 Create a marketplace listing\n2 Get crop advisory\nCONFIRM <code> to confirm a notification action\nCANCEL to stop';
+/** English menu (kept exported for the wave P5b specs and as fallback). */
+export const WA_MENU = waT('en', 'menu');
 
-const CANCEL_REPLY = 'Cancelled. Reply MENU for options.';
 const YES = /^(yes|y|1)$/i;
 const NO = /^(no|n|2)$/i;
 
@@ -68,21 +100,30 @@ function isLgaName(text: string): boolean {
 /**
  * Routes one inbound WhatsApp text through the active workflow (if any).
  * Global commands win everywhere: CANCEL aborts, MENU resets to the menu,
- * CONFIRM <code> triggers a pending notification action.
+ * STOP/START opt the sender out/in (Meta policy), CONFIRM <code> triggers
+ * a pending notification action. `lang` is the sender's resolved language
+ * (per-phone override → account preferredLanguage → en).
  */
-export function routeWaMessage(flow: WaFlow | undefined, rawText: string): WaTurn {
+export function routeWaMessage(flow: WaFlow | undefined, rawText: string, lang = 'en'): WaTurn {
   const text = rawText.trim();
 
   if (/^cancel$/i.test(text)) {
-    return { reply: CANCEL_REPLY };
+    return { reply: waT(lang, 'cancelled') };
   }
-  if (/^(menu|start|hi|hello)$/i.test(text)) {
-    return { reply: WA_MENU };
+  if (/^(menu|start over|hi|hello)$/i.test(text)) {
+    return { reply: waT(lang, 'menu') };
+  }
+  // Meta WhatsApp policy opt-out keywords (STOP must always work, any flow).
+  if (/^(stop|stopall|unsubscribe)$/i.test(text)) {
+    return { reply: waT(lang, 'opt_out_done'), action: { type: 'opt_out' } };
+  }
+  if (/^(start|unstop|subscribe)$/i.test(text)) {
+    return { reply: waT(lang, 'opt_in_done'), action: { type: 'opt_in' } };
   }
   const confirmMatch = /^confirm\s+([a-z0-9-]+)$/i.exec(text);
   if (confirmMatch && !flow) {
     return {
-      reply: 'Confirming your action…',
+      reply: waT(lang, 'confirm_ok'),
       action: { type: 'confirm_action', code: confirmMatch[1].toLowerCase() }
     };
   }
@@ -91,65 +132,107 @@ export function routeWaMessage(flow: WaFlow | undefined, rawText: string): WaTur
     if (text === '1' || /^listing$/i.test(text)) {
       return {
         flow: { kind: 'listing', step: 'crop' },
-        reply: 'What crop are you selling? (e.g. Maize)'
+        reply: waT(lang, 'ask_crop_sell')
       };
     }
     if (text === '2' || /^advisory$/i.test(text)) {
       return {
         flow: { kind: 'advisory', step: 'crop' },
-        reply: 'Which crop do you need advisory for? (e.g. Rice)'
+        reply: waT(lang, 'ask_crop_advice')
       };
     }
-    return { reply: WA_MENU };
+    if (text === '3' || /^prices?$/i.test(text)) {
+      return {
+        flow: { kind: 'price', step: 'commodity' },
+        reply: waT(lang, 'price_pick'),
+        action: { type: 'price_menu' }
+      };
+    }
+    if (text === '4' || /^orders?$/i.test(text)) {
+      return { reply: waT(lang, 'orders_header'), action: { type: 'orders_status' } };
+    }
+    if (text === '5' || /^weather$/i.test(text)) {
+      return { flow: { kind: 'weather', step: 'state' }, reply: waT(lang, 'weather_ask_state') };
+    }
+    if (text === '6' || /^pest$/i.test(text)) {
+      return { flow: { kind: 'pest', step: 'await_photo' }, reply: waT(lang, 'pest_prompt') };
+    }
+    if (text === '0' || /^language$/i.test(text)) {
+      return {
+        flow: { kind: 'language', step: 'pick' },
+        reply: waT(lang, 'language_menu')
+      };
+    }
+    return { reply: waT(lang, 'menu') };
   }
 
-  return flow.kind === 'listing' ? advanceListing(flow, text) : advanceAdvisory(flow, text);
+  switch (flow.kind) {
+    case 'listing':
+      return advanceListing(flow, text, lang);
+    case 'advisory':
+      return advanceAdvisory(flow, text, lang);
+    case 'price':
+      return advancePrice(flow, text, lang);
+    case 'weather':
+      return advanceWeather(flow, text, lang);
+    case 'language':
+      return advanceLanguage(flow, text, lang);
+    case 'pest':
+      // A text turn while awaiting the photo (the image itself bypasses the
+      // router in the service): re-prompt honestly.
+      return { flow, reply: waT(lang, 'pest_not_photo') };
+  }
 }
 
-function advanceListing(flow: Extract<WaFlow, { kind: 'listing' }>, text: string): WaTurn {
+function advanceListing(flow: Extract<WaFlow, { kind: 'listing' }>, text: string, lang: string): WaTurn {
   switch (flow.step) {
     case 'crop': {
       if (!isCropName(text)) {
-        return { flow, reply: 'Please enter a crop name (letters only, e.g. Maize):' };
+        return { flow, reply: waT(lang, 'invalid_crop') };
       }
       return {
         flow: { ...flow, step: 'quantity', crop: text.trim() },
-        reply: `How many kg of ${text.trim()} are you selling?`
+        reply: waText(lang, 'ask_quantity', { crop: text.trim() })
       };
     }
     case 'quantity': {
       const quantityKg = parseAmount(text);
       if (!quantityKg) {
-        return { flow, reply: 'Enter the quantity in kg (numbers only, e.g. 500):' };
+        return { flow, reply: waT(lang, 'invalid_quantity') };
       }
       return {
         flow: { ...flow, step: 'price', quantityKg },
-        reply: `What is the total price in NGN for ${quantityKg} kg of ${flow.crop}?`
+        reply: waText(lang, 'ask_price', {
+          crop: flow.crop as string,
+          quantity: String(quantityKg)
+        })
       };
     }
     case 'price': {
       const priceNaira = parseAmount(text);
       if (!priceNaira) {
-        return { flow, reply: 'Enter the total price in NGN (numbers only, e.g. 250000):' };
+        return { flow, reply: waT(lang, 'invalid_price') };
       }
       return {
         flow: { ...flow, step: 'lga', priceNaira },
-        reply: `Which LGA is this ${flow.crop} sold from? (e.g. Dala, Kano Municipal)`
+        reply: waText(lang, 'ask_lga', { crop: flow.crop as string })
       };
     }
     case 'lga': {
       if (!isLgaName(text)) {
-        return {
-          flow,
-          reply: `Enter the LGA name (letters only, up to ${WA_LGA_MAX_CHARS} chars, e.g. Dala):`
-        };
+        return { flow, reply: waT(lang, 'invalid_lga') };
       }
       return {
         flow: { ...flow, step: 'confirm', lga: text.trim() },
         reply:
-          `Listing: ${flow.quantityKg} kg ${flow.crop} for ` +
-          `NGN ${(flow.priceNaira as number).toLocaleString('en-NG')} in ${text.trim()} LGA.\n` +
-          'Reply YES to publish or NO to cancel.'
+          waText(lang, 'listing_confirm', {
+            crop: flow.crop as string,
+            quantity: String(flow.quantityKg),
+            price: (flow.priceNaira as number).toLocaleString('en-NG'),
+            lga: text.trim()
+          }) +
+          '\n' +
+          waT(lang, 'listing_yes_no')
       };
     }
     case 'confirm': {
@@ -157,12 +240,12 @@ function advanceListing(flow: Extract<WaFlow, { kind: 'listing' }>, text: string
         // Flow serialised before the LGA step shipped (24h KV TTL): collect it.
         return {
           flow: { ...flow, step: 'lga' },
-          reply: `Which LGA is this ${flow.crop} sold from? (e.g. Dala, Kano Municipal)`
+          reply: waText(lang, 'ask_lga', { crop: flow.crop as string })
         };
       }
       if (YES.test(text)) {
         return {
-          reply: 'Publishing your listing…',
+          reply: waT(lang, 'confirm_ok'),
           action: {
             type: 'create_listing',
             crop: flow.crop as string,
@@ -173,32 +256,97 @@ function advanceListing(flow: Extract<WaFlow, { kind: 'listing' }>, text: string
         };
       }
       if (NO.test(text)) {
-        return { reply: CANCEL_REPLY };
+        return { reply: waT(lang, 'cancelled') };
       }
-      return { flow, reply: 'Reply YES to publish or NO to cancel.' };
+      return { flow, reply: waT(lang, 'listing_yes_no') };
     }
   }
 }
 
-function advanceAdvisory(flow: Extract<WaFlow, { kind: 'advisory' }>, text: string): WaTurn {
+function advanceAdvisory(
+  flow: Extract<WaFlow, { kind: 'advisory' }>,
+  text: string,
+  lang: string
+): WaTurn {
   switch (flow.step) {
     case 'crop': {
       if (!isCropName(text)) {
-        return { flow, reply: 'Please enter a crop name (letters only, e.g. Rice):' };
+        return { flow, reply: waT(lang, 'invalid_crop') };
       }
       return {
         flow: { ...flow, step: 'state', crop: text.trim() },
-        reply: `Which state is your ${text.trim()} farm in? (e.g. Kano)`
+        reply: waText(lang, 'ask_state_advice', { crop: text.trim() })
       };
     }
     case 'state': {
       if (!isCropName(text)) {
-        return { flow, reply: 'Please enter a state name (letters only, e.g. Kano):' };
+        return { flow, reply: waT(lang, 'invalid_state') };
       }
       return {
-        reply: 'Fetching the latest advisory…',
+        reply: waT(lang, 'confirm_ok'),
         action: { type: 'advisory_request', crop: flow.crop as string, state: text.trim() }
       };
     }
   }
+}
+
+/**
+ * Price check (wave AG8): the service injects the commodity list into the
+ * flow after the price_menu action, then the market list after
+ * price_markets — the router only validates the numeric picks.
+ */
+function advancePrice(flow: Extract<WaFlow, { kind: 'price' }>, text: string, lang: string): WaTurn {
+  const pick = Number.parseInt(text, 10);
+  switch (flow.step) {
+    case 'commodity': {
+      const commodities = flow.commodities ?? [];
+      const commodity = commodities[pick - 1];
+      if (!commodity) {
+        return { flow, reply: waT(lang, 'invalid_choice') };
+      }
+      return {
+        flow: { ...flow, step: 'market', commodity },
+        reply: waT(lang, 'price_market_pick'),
+        action: { type: 'price_markets', commodity }
+      };
+    }
+    case 'market': {
+      const markets = flow.markets ?? [];
+      const market = markets[pick - 1];
+      if (!market) {
+        return { flow, reply: waT(lang, 'invalid_choice') };
+      }
+      return {
+        reply: waT(lang, 'confirm_ok'),
+        action: { type: 'price_quote', commodity: flow.commodity as string, market }
+      };
+    }
+  }
+}
+
+function advanceWeather(flow: Extract<WaFlow, { kind: 'weather' }>, text: string, lang: string): WaTurn {
+  if (!isCropName(text)) {
+    return { flow, reply: waT(lang, 'weather_ask_state') };
+  }
+  return {
+    reply: waT(lang, 'confirm_ok'),
+    action: { type: 'weather_now', state: text.trim() }
+  };
+}
+
+function advanceLanguage(
+  flow: Extract<WaFlow, { kind: 'language' }>,
+  text: string,
+  lang: string
+): WaTurn {
+  const pick = Number.parseInt(text, 10);
+  const option = WA_LANGUAGE_OPTIONS[pick - 1];
+  if (!option) {
+    return { flow, reply: waT(lang, 'language_menu') };
+  }
+  return {
+    // The service replies in the NEW language after applying the override.
+    reply: waText(option.code, 'language_set', { language: option.label }),
+    action: { type: 'set_language', lang: option.code }
+  };
 }
