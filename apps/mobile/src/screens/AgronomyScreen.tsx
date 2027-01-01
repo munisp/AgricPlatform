@@ -13,6 +13,7 @@ import {
   type AgronomyWaterNeed
 } from '../api/endpoints';
 import type { GeoPoint, LocationService } from '../location/location-service';
+import { AgronomyAg4Panels } from './AgronomyAg4Panels';
 import {
   Card,
   CardTitle,
@@ -259,6 +260,10 @@ export function AgronomyScreen({ locationService }: { locationService?: Location
           </Card>
         ) : null}
       </SectionCard>
+
+      {/* Wave AG6: AG4 surfaces (soil, NDVI, outlook, pest photo, credit
+          readiness) on the same point as the advisor above. */}
+      <AgronomyAg4Panels point={point} />
     </ScrollView>
   );
 }
