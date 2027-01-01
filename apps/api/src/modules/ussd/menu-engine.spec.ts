@@ -209,13 +209,30 @@ describe('USSD menu engine', () => {
     });
   });
 
-  describe('language toggle stub (main → 0)', () => {
-    it('offers English only and confirms the selection', () => {
+  describe('language menu (main → 0, wave AG6)', () => {
+    it('offers all five languages and confirms the English selection', () => {
       const turns = run(['', '0', '1']);
       expect(turns[1].response).toContain('Language:');
+      expect(turns[1].response).toContain('5 Naijá');
       expect(turns[2].end).toBe(true);
-      expect(turns[2].response).toContain('Language is English');
-      expect(supportedLanguages()).toEqual(['en']);
+      expect(turns[2].response).toContain('Language set to English');
+      expect(supportedLanguages()).toEqual(['en', 'ha', 'yo', 'ig', 'pcm']);
+    });
+
+    it('switches the session to Hausa and answers in Hausa afterwards', () => {
+      const turns = run(['', '0', '2', '']);
+      expect(turns[2].end).toBe(true);
+      expect(turns[2].response).toContain('An saita harshe zuwa Hausa');
+      expect(turns[2].state.language).toBe('ha');
+      expect(turns[3].response).toContain('Barka da zuwa AgricPlatform');
+      expect(turns[3].response).toContain('7 Kuɗi na');
+    });
+
+    it('switches the session to Pidgin and answers in Pidgin afterwards', () => {
+      const turns = run(['', '0', '5', '']);
+      expect(turns[2].response).toContain('Language don set to Naijá');
+      expect(turns[2].state.language).toBe('pcm');
+      expect(turns[3].response).toContain('7 My money');
     });
   });
 
@@ -351,5 +368,204 @@ describe('USSD price-wire node (Stage 27, innovation 11)', () => {
     const [, , turn] = run(['', '6', '0'], WIRE_DATA);
     expect(turn.state.menu).toBe('main');
     expect(turn.response).toContain('1 Register');
+  });
+});
+
+describe('My money menu (wave AG6)', () => {
+  const MONEY_BASE: NonNullable<UssdMenuData['money']> = {
+    available: true,
+    registered: true,
+    pinConfigured: false,
+    pinLocked: false
+  };
+
+  function withMoney(money: Partial<NonNullable<UssdMenuData['money']>>): UssdMenuData {
+    return { ...DATA, money: { ...MONEY_BASE, ...money } };
+  }
+
+  it('answers "unavailable" honestly when the money feature is unwired/flag off', () => {
+    const [, turn] = run(['', '7'], DATA);
+    expect(turn.end).toBe(true);
+    expect(turn.response).toContain('Money info unavailable');
+  });
+
+  it('tells an unregistered phone to register first', () => {
+    const [, turn] = run(['', '7'], withMoney({ registered: false }));
+    expect(turn.end).toBe(true);
+    expect(turn.response).toContain('Register first');
+  });
+
+  it('starts the PIN set flow for a registered user without a PIN', () => {
+    const [, turn] = run(['', '7'], withMoney({}));
+    expect(turn.end).toBe(false);
+    expect(turn.state.menu).toBe('money_gate');
+    expect(turn.response).toContain('Set your 4-digit PIN');
+  });
+
+  it('rejects a malformed new PIN and re-prompts', () => {
+    const [, , turn] = run(['', '7', '12ab'], withMoney({}));
+    expect(turn.state.menu).toBe('money_gate');
+    expect(turn.response).toContain('Wrong PIN');
+  });
+
+  it('carries a valid new PIN one hop to the confirm step (raw draft in state)', () => {
+    const [, , turn] = run(['', '7', '1234'], withMoney({}));
+    expect(turn.state.menu).toBe('money_gate_confirm');
+    expect(turn.state.moneyPinDraft).toBe('1234');
+    expect(turn.response).toContain('Enter the PIN again');
+  });
+
+  it('emits money_set_pin when the service confirms the match', () => {
+    const data = withMoney({ confirmMatches: true });
+    const [open, gate, setTurn] = run(['', '7', '1234'], data);
+    void open;
+    void gate;
+    // The SERVICE sanitises the raw draft into a hash before persisting;
+    // the engine test mirrors that hand-off explicitly.
+    const confirmState: UssdSessionState = {
+      ...setTurn.state,
+      moneyPinDraft: undefined,
+      moneyPinDraftHash: 'hash-of-1234'
+    };
+    const confirm = handleUssdTurn(confirmState, '1234', data);
+    expect(confirm.end).toBe(true);
+    expect(confirm.effect).toEqual({ type: 'money_set_pin' });
+    expect(confirm.state.moneyPinDraftHash).toBe('hash-of-1234');
+    expect(confirm.response).toContain('PIN saved');
+  });
+
+  it('restarts the set flow when the confirmation does not match', () => {
+    const data = withMoney({ confirmMatches: false });
+    const [, , setTurn] = run(['', '7', '1234'], data);
+    const confirm = handleUssdTurn(
+      { ...setTurn.state, moneyPinDraft: undefined, moneyPinDraftHash: 'hash-of-1234' },
+      '9999',
+      data
+    );
+    expect(confirm.end).toBe(false);
+    expect(confirm.state.menu).toBe('money_gate');
+    expect(confirm.state.moneyPinDraftHash).toBeUndefined();
+    expect(confirm.response).toContain('PINs do not match');
+  });
+
+  it('unlocks the money menu on a service-verified PIN', () => {
+    const [, , turn] = run(['', '7', '1234'], withMoney({ pinConfigured: true, pinMatches: true }));
+    expect(turn.state.menu).toBe('money_menu');
+    expect(turn.response).toContain('1 Wallet');
+    expect(turn.response).toContain('4 Loans');
+  });
+
+  it('re-prompts on a wrong PIN (match computed service-side)', () => {
+    const [, , turn] = run(['', '7', '0000'], withMoney({ pinConfigured: true, pinMatches: false }));
+    expect(turn.state.menu).toBe('money_gate');
+    expect(turn.response).toContain('Wrong PIN');
+  });
+
+  it('ends honestly when the PIN is locked', () => {
+    const [, turn] = run(['', '7'], withMoney({ pinConfigured: true, pinLocked: true }));
+    expect(turn.end).toBe(true);
+    expect(turn.response).toContain('PIN locked');
+  });
+
+  it('renders the wallet balance after unlock', () => {
+    const data = withMoney({ pinConfigured: true, pinMatches: true, walletBalanceKobo: 150_000 });
+    const [, , , turn] = run(['', '7', '1234', '1'], data);
+    expect(turn.end).toBe(true);
+    expect(turn.response).toContain('Wallet: NGN 1,500');
+  });
+
+  it('answers "no wallet yet" honestly when the account is absent', () => {
+    const data = withMoney({ pinConfigured: true, pinMatches: true });
+    const [, , , turn] = run(['', '7', '1234', '1'], data);
+    expect(turn.end).toBe(true);
+    expect(turn.response).toContain('No wallet yet');
+  });
+
+  it('renders redeemable voucher count and remaining value', () => {
+    const data = withMoney({
+      pinConfigured: true,
+      pinMatches: true,
+      voucherCount: 2,
+      voucherRemainingKobo: 750_000
+    });
+    const [, , , turn] = run(['', '7', '1234', '2'], data);
+    expect(turn.response).toContain('Vouchers: 2 ready, NGN 7,500 left');
+  });
+
+  it('renders the savings balance', () => {
+    const data = withMoney({ pinConfigured: true, pinMatches: true, savingsBalanceKobo: 25_000 });
+    const [, , , turn] = run(['', '7', '1234', '3'], data);
+    expect(turn.response).toContain('Savings: NGN 250');
+  });
+
+  it('renders the active loan count', () => {
+    const data = withMoney({ pinConfigured: true, pinMatches: true, activeLoans: 3 });
+    const [, , , turn] = run(['', '7', '1234', '4'], data);
+    expect(turn.response).toContain('Loans: 3 active');
+  });
+
+  it('answers "unavailable" rather than fabricating when a balance source errored', () => {
+    const data = withMoney({ pinConfigured: true, pinMatches: true, balancesError: true });
+    const [, , , turn] = run(['', '7', '1234', '1'], data);
+    expect(turn.end).toBe(true);
+    expect(turn.response).toContain('Money info unavailable');
+  });
+
+  it('serves the money menu in Hausa after a language switch', () => {
+    const data = withMoney({ pinConfigured: true, pinMatches: true });
+    const turns = run(['', '0', '2', '7', '1234'], data);
+    expect(turns[3].response).toContain('PIN ɗin lamba 4');
+    expect(turns[4].response).toContain('Kuɗi na:');
+  });
+});
+
+describe('Harvest window readout (wave AG6 I5)', () => {
+  const HARVEST_ITEMS: NonNullable<UssdMenuData['harvest']> = {
+    available: true,
+    items: [
+      { crop: 'Maize', readiness: 'ready', daysToWindowStart: 0, earliest: '2027-06-01', latest: '2027-06-16' },
+      { crop: 'Sorghum', readiness: 'growing', daysToWindowStart: 42, earliest: '2027-07-27', latest: '2027-08-09' },
+      { crop: 'Millet', readiness: 'overdue_risk', daysToWindowStart: -20, earliest: '2027-05-01', latest: '2027-05-14' }
+    ]
+  };
+
+  function withHarvest(harvest: UssdMenuData['harvest']): UssdMenuData {
+    return { ...DATA, harvest };
+  }
+
+  it('offers option 8 on the main menu', () => {
+    const [turn] = run([''], DATA);
+    expect(turn.response).toContain('8 Harvest window');
+  });
+
+  it('answers "unavailable" honestly when the harvest feature is unwired', () => {
+    const [, turn] = run(['', '8'], DATA);
+    expect(turn.end).toBe(true);
+    expect(turn.response).toContain('Harvest window unavailable now.');
+  });
+
+  it('answers honestly when the farmer has no active plantings', () => {
+    const [, turn] = run(['', '8'], withHarvest({ available: true, empty: true }));
+    expect(turn.end).toBe(true);
+    expect(turn.response).toContain('No active plantings yet.');
+  });
+
+  it('renders ready, countdown and overdue lines and stays within the char limit', () => {
+    const [, turn] = run(['', '8'], withHarvest(HARVEST_ITEMS));
+    expect(turn.end).toBe(true);
+    expect(turn.response).toContain('Harvest window');
+    expect(turn.response).toContain('Maize: ready now');
+    expect(turn.response).toContain('Sorghum: ready in 42 days');
+    expect(turn.response).toContain('Millet: overdue - harvest now');
+    expect(turn.response.length).toBeLessThanOrEqual(USSD_MAX_RESPONSE_CHARS);
+  });
+
+  it('serves the readout in Hausa after a language switch', () => {
+    const turns = run(['', '0', '2', '8'], withHarvest(HARVEST_ITEMS));
+    const turn = turns[3];
+    expect(turn.end).toBe(true);
+    expect(turn.response).toContain('Lokacin girbi');
+    expect(turn.response).toContain('Maize: a girbe yanzu');
+    expect(turn.response).toContain('Sorghum: kwanaki 42 zuwa girbi');
   });
 });
