@@ -182,7 +182,7 @@ export class NotificationsService {
       { userId, channels: prefs.map((p) => `${p.channel}:${p.enabled}`) },
       userId
     );
-    return preferencesFor(userId);
+    return this.preferencesFor(userId);
   }
 
   async deliveries(): Promise<DeliveryLogEntry[]> {
