@@ -181,7 +181,7 @@ const yo: Record<IvrPromptKey, string> = {
   account_pin: 'Te PIN aabo oninomba 4 re sii.',
   pin_invalid_format: 'PIN gbodo je oninomba 4 gan-an.',
   language_menu:
-    'Yan ede re. Te 1 fun English. Te 2 don Hausa. ' +
+    'Yan ede re. Te 1 fun English. Te 2 fun Hausa. ' +
     'Te 3 fun Yoruba. Te 4 fun Igbo. Te 5 fun Naija Pidgin.',
   language_set: 'A ti yan ede si {language}.',
   weather_none:
