@@ -4,6 +4,7 @@ import type { AdvisoryItem, Enrolment, Profile } from '@agric-platform/shared';
 import { createInMemoryCommodityPriceRepository } from '../../database/repositories/commodity-price.repository.js';
 import { createInMemoryIvrCallRepository } from '../../database/repositories/ivr-call.repository.js';
 import { createInMemoryUserRepository } from '../../database/repositories/user.repository.js';
+import { InMemoryKeyValueStore } from '../../redis/key-value-store.js';
 import type { AdvisoryService } from '../advisory/advisory.service.js';
 import type { LearningService } from '../learning/learning.service.js';
 import type { ProfilesService } from '../profiles/profiles.service.js';
@@ -104,7 +105,15 @@ function build(
     }
   } as unknown as ProfilesService;
   const advisory = {
-    all: async () => overrides.advisories ?? ADVISORIES
+    all: async () => overrides.advisories ?? ADVISORIES,
+    weatherFor: async (state: string) => ({
+      state,
+      temperatureCelsius: 31,
+      humidityPercent: 40,
+      rainfallMm: 2,
+      outlook: 'Dry spell likely this week',
+      source: 'stub'
+    })
   } as unknown as AdvisoryService;
   const learning = {
     enrolmentsForUser: async () => overrides.enrolments ?? []
@@ -527,5 +536,114 @@ describe('V-69: dtmf history retention purge', () => {
     expect((await calls.findById('s-new'))?.dtmfHistory).not.toBe('');
     // Idempotent: nothing left to purge.
     expect(await service.purgeDtmfRetention()).toBe(0);
+  });
+});
+
+
+describe('wave AG10: caller language and weather', () => {
+  it('changes the call language via menu 7 and persists it across calls', async () => {
+    const base = build();
+    const kv = new InMemoryKeyValueStore();
+    const service = new IvrService(
+      base.service['users'],
+      base.service['profiles'],
+      base.service['advisory'],
+      base.service['learning'],
+      base.service['calls'],
+      base.service['prices'],
+      ENABLED_ENV,
+      undefined,
+      kv
+    );
+    const open = await service.handleCallback({ sessionId: 's-lang1', callerNumber: '+234870' });
+    expect(open).toContain('Welcome to AgricPlatform voice service.');
+    await service.handleCallback({ sessionId: 's-lang1', callerNumber: '+234870', dtmfDigits: '7' });
+    const picked = await service.handleCallback({
+      sessionId: 's-lang1',
+      callerNumber: '+234870',
+      dtmfDigits: '2'
+    });
+    expect(picked).toContain('An saita harshe zuwa Hausa');
+    expect(picked).toContain('Danna 1 don farashin kayayyaki');
+    expect(await kv.get('ivr:lang:+234870')).toBe('ha');
+    // A NEW call (fresh session) for the same phone opens in Hausa.
+    const next = await service.handleCallback({ sessionId: 's-lang2', callerNumber: '+234870' });
+    expect(next).toContain('Barka da zuwa sabis na murya');
+  });
+
+  it('falls back to the account preferredLanguage when no override exists', async () => {
+    const { service, users } = build();
+    await users.create({
+      phone: '+234871',
+      fullName: 'Pidgin Farmer',
+      roles: ['farmer'],
+      preferredLanguage: 'pcm'
+    });
+    const xml = await service.handleCallback({ sessionId: 's-pcm', callerNumber: '+234871' });
+    expect(xml).toContain('Press 1 for market price');
+  });
+
+  it('speaks the weather forecast for the caller profile state on menu 6', async () => {
+    const profilesMap = new Map<string, Profile>();
+    const { service, users } = build({ profiles: profilesMap });
+    const user = await users.create({
+      phone: '+234872',
+      fullName: 'Weather Farmer',
+      roles: ['farmer'],
+      preferredLanguage: 'en'
+    });
+    profilesMap.set(user.id, profile(user.id, 'Kano'));
+    await service.handleCallback({ sessionId: 's-w1', callerNumber: '+234872' });
+    const xml = await service.handleCallback({
+      sessionId: 's-w1',
+      callerNumber: '+234872',
+      dtmfDigits: '6'
+    });
+    expect(xml).toContain('Weather for Kano: 31 degrees celsius, Dry spell likely this week.');
+  });
+
+  it('answers honestly on menu 6 when the caller has no profile location', async () => {
+    const { service, users } = build();
+    await users.create({
+      phone: '+234873',
+      fullName: 'No Location Farmer',
+      roles: ['farmer'],
+      preferredLanguage: 'en'
+    });
+    await service.handleCallback({ sessionId: 's-w2', callerNumber: '+234873' });
+    const xml = await service.handleCallback({
+      sessionId: 's-w2',
+      callerNumber: '+234873',
+      dtmfDigits: '6'
+    });
+    expect(xml).toContain('do not know your farm location');
+  });
+
+  it('degrades to weather_none (never a fabricated forecast) when the feed fails', async () => {
+    const profilesMap = new Map<string, Profile>();
+    const { service, users } = build({ profiles: profilesMap });
+    const user = await users.create({
+      phone: '+234874',
+      fullName: 'Outage Farmer',
+      roles: ['farmer'],
+      preferredLanguage: 'en'
+    });
+    profilesMap.set(user.id, profile(user.id, 'Kano'));
+    const advisory = service['advisory'] as unknown as {
+      weatherFor: (state: string) => Promise<never>;
+    };
+    const original = advisory.weatherFor;
+    advisory.weatherFor = () => Promise.reject(new Error('feed down'));
+    try {
+      await service.handleCallback({ sessionId: 's-w3', callerNumber: '+234874' });
+      const xml = await service.handleCallback({
+        sessionId: 's-w3',
+        callerNumber: '+234874',
+        dtmfDigits: '6'
+      });
+      expect(xml).toContain('do not know your farm location');
+    } finally {
+      advisory.weatherFor = original;
+    }
   });
 });
