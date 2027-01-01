@@ -171,7 +171,14 @@ export class AdminService {
       entityId: userId,
       metadata: { roles }
     });
-    await this.domainEvents.publish('identity.user.roles_updated', { userId, roles }, actorId);
+    // Wave AG11: `added` lets onboarding notify only genuinely NEW grants;
+    // the full set stays for analytics/webhook consumers (additive).
+    const added = roles.filter((role) => !target.roles.includes(role));
+    await this.domainEvents.publish(
+      'identity.user.roles_updated',
+      { userId, roles, added },
+      actorId
+    );
     return { user, accountStatus: await this.users.statusFor(userId) };
   }
 
