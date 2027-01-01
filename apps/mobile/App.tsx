@@ -17,6 +17,7 @@ import { API_BASE_URL } from './src/config';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { createExpoLocationService } from './src/location/location-service';
 import { createOfflineQueue } from './src/offline/queue';
+import { configureForegroundNotifications, registerForPushNotifications } from './src/push';
 import { SyncProvider } from './src/sync/context';
 import { useConnectivitySync } from './src/sync/connectivity';
 import { SYNC_ENTITIES } from './src/sync/entities';
@@ -83,6 +84,9 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 const tokenStore: TokenStore = createSecureStoreTokenStore(SecureStore);
 const offlineQueue = createOfflineQueue(AsyncStorage);
 const locationService = createExpoLocationService();
+
+// Wave AG6: foreground push presentation (banner + list, no badge math).
+configureForegroundNotifications();
 
 // Cold-start latency (perf): begin the secure-store refresh-token read at
 // module scope so storage latency overlaps JS init/first render instead of
@@ -174,6 +178,15 @@ export default function App() {
     void tokenStore.clear().catch(() => undefined);
     setUser(null);
   }, []);
+
+  // Wave AG6: register the device for push after every sign-in. The call
+  // is idempotent (server upsert), best-effort and honest — any failure
+  // resolves to a structured negative and never blocks the app. The next
+  // sign-in/app start retries.
+  useEffect(() => {
+    if (!user) return;
+    void registerForPushNotifications(client, '1.0.0').then(() => undefined);
+  }, [client, user]);
 
   let content;
   if (storageError) {
