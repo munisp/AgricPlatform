@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
-import type { Order, OrderStatus } from '@agric-platform/shared';
+import type { Order, OrderExtension, OrderStatus } from '@agric-platform/shared';
 import type { AsyncRepository } from '../../common/async-repository.js';
+import type { DomainEvent } from '../../core/domain-events.service.js';
 import { InMemoryRepository } from '../../common/in-memory.repository.js';
 import { seedOrders } from '../seed-data.js';
 import type { ListingRepository } from './listing.repository.js';
@@ -20,8 +21,38 @@ export interface OrderRepository extends AsyncRepository<Order, OrderCriteria> {
    * Order placement as one atomic unit (plan §10 task 15): the pg
    * implementation locks the listing row FOR UPDATE and re-validates
    * availability before inserting.
+   *
+   * Wave AG5: when `outboxEvent` is passed and the implementation sets
+   * `transactionalOutbox` (pg), the event row commits in the SAME
+   * transaction as the decrement+insert; in-memory ignores it and the
+   * caller persists the event itself.
    */
-  placeOrder(order: Order): Promise<Order>;
+  placeOrder(order: Order, outboxEvent?: DomainEvent): Promise<Order>;
+}
+
+/** Promotion redemption to record atomically with the order (wave AG5). */
+export interface PlaceOrderPromotionInput {
+  promotionId: string;
+  redemptionId: string;
+  discountKobo: number;
+}
+
+/**
+ * Atomic listing-level checkout capability (wave AG5): the pg
+ * implementation commits the conditional stock decrement + order insert +
+ * order-extension insert + guarded promotion usage increments + redemption
+ * rows + outbox event in ONE transaction — no compensation window that can
+ * leak stock or strand an order/extension/promo row on a mid-path crash.
+ * Services detect this capability structurally; the in-memory path keeps
+ * its synchronous check-and-set + defensive compensation.
+ */
+export interface AtomicListingCheckoutRepository extends OrderRepository {
+  placeOrderAtomic(input: {
+    order: Order;
+    extension?: OrderExtension;
+    promotions?: readonly PlaceOrderPromotionInput[];
+    outboxEvent?: DomainEvent;
+  }): Promise<Order>;
 }
 
 export function orderMatcher(criteria: OrderCriteria): (order: Order) => boolean {
