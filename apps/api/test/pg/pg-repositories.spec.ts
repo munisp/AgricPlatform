@@ -31,6 +31,8 @@ import {
   createPgFarmPlotRepository,
   createPgHarvestRecordRepository
 } from '../../src/database/repositories/farms.pg-repository.js';
+import { createPgFarmActivityRepository } from '../../src/database/repositories/farm-activity.pg-repository.js';
+import { createPgTrialObservationRepository } from '../../src/database/repositories/trial-observation.pg-repository.js';
 import { contractCases } from '../contract/cases.js';
 import { runRepositoryContract } from '../contract/repository.contract.js';
 
@@ -48,6 +50,10 @@ const pool = process.env.DATABASE_URL
   : null;
 
 const CONTRACT_TABLES = [
+  // Wave AG4: activity log before its plot parent; trial observations
+  // before the identity.users parent.
+  'farms.farm_activities',
+  'agronomy.trial_observations',
   // Wave FARMS: children before parents (FK order), then the plots table.
   'farms.harvest_records',
   'farms.crop_plantings',
@@ -153,6 +159,10 @@ describePg('pg repository contracts', () => {
         return createPgHarvestRecordRepository(pool);
       case 'farmExpense':
         return createPgFarmExpenseRepository(pool);
+      case 'farmActivity':
+        return createPgFarmActivityRepository(pool);
+      case 'trialObservation':
+        return createPgTrialObservationRepository(pool);
       default:
         throw new Error(`unknown contract repo ${name}`);
     }
