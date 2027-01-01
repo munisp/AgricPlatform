@@ -101,6 +101,16 @@ export const BRIDGE_SYNC_STATE_REPOSITORY = Symbol('BRIDGE_SYNC_STATE_REPOSITORY
 // Wave P5b: USSD channel + shared-device PIN profiles.
 export const USSD_SESSION_REPOSITORY = Symbol('USSD_SESSION_REPOSITORY');
 export const PIN_PROFILE_REPOSITORY = Symbol('PIN_PROFILE_REPOSITORY');
+// Wave AG6: mobile/web push device registry (channels.push_devices).
+export const PUSH_DEVICE_REPOSITORY = Symbol('PUSH_DEVICE_REPOSITORY');
+// Wave AG6 innovation I1: pest outbreak mesh reports (advisory.pest_mesh_reports).
+export const PEST_MESH_REPORT_REPOSITORY = Symbol('PEST_MESH_REPORT_REPOSITORY');
+// Wave AG6 innovation I3: village benchmark harvests + snapshots (analytics.*).
+export const BENCHMARK_HARVEST_REPOSITORY = Symbol('BENCHMARK_HARVEST_REPOSITORY');
+export const BENCHMARK_SNAPSHOT_REPOSITORY = Symbol('BENCHMARK_SNAPSHOT_REPOSITORY');
+// Wave AG6 innovation I4: group bulk-buy pools + pledges (marketplace.*).
+export const BULK_BUY_POOL_REPOSITORY = Symbol('BULK_BUY_POOL_REPOSITORY');
+export const BULK_BUY_PLEDGE_REPOSITORY = Symbol('BULK_BUY_PLEDGE_REPOSITORY');
 // Wave P5d: partner API (OAuth clients, developer API keys, webhooks).
 export const PARTNER_CLIENT_REPOSITORY = Symbol('PARTNER_CLIENT_REPOSITORY');
 export const API_KEY_REPOSITORY = Symbol('API_KEY_REPOSITORY');
@@ -302,6 +312,8 @@ export const VSLA_MEMBER_REPOSITORY = Symbol('VSLA_MEMBER_REPOSITORY');
 export const VSLA_CYCLE_REPOSITORY = Symbol('VSLA_CYCLE_REPOSITORY');
 export const VSLA_CONTRIBUTION_REPOSITORY = Symbol('VSLA_CONTRIBUTION_REPOSITORY');
 export const VSLA_SHARE_OUT_REPOSITORY = Symbol('VSLA_SHARE_OUT_REPOSITORY');
+export const VSLA_LOAN_REPOSITORY = Symbol('VSLA_LOAN_REPOSITORY');
+export const VSLA_LOAN_REPAYMENT_REPOSITORY = Symbol('VSLA_LOAN_REPAYMENT_REPOSITORY');
 // Persisted close-cycle distribution plan (stage-24 audit A4-4 crash-resume).
 export const VSLA_SHARE_OUT_PLAN_REPOSITORY = Symbol('VSLA_SHARE_OUT_PLAN_REPOSITORY');
 export const VSLA_LOAN_REPOSITORY = Symbol('VSLA_LOAN_REPOSITORY');
