@@ -176,3 +176,91 @@ export function isValidBoundaryGeojson(value: unknown): boolean {
     Array.isArray(candidate.coordinates)
   );
 }
+
+/* ------------------------------------------------------------------ */
+/* Farm activity log (wave AG4) — the OpenAgri FarmCalendar parity      */
+/* record and the operational backbone for traceability and the         */
+/* credit-readiness score.                                              */
+/* ------------------------------------------------------------------ */
+
+export const FARM_ACTIVITY_TYPES = [
+  'land_preparation',
+  'planting',
+  'weeding',
+  'spraying',
+  'fertilizing',
+  'irrigation',
+  'scouting',
+  'harvest',
+  'input_purchase',
+  'other'
+] as const;
+export type FarmActivityType = (typeof FARM_ACTIVITY_TYPES)[number];
+
+/** A material used by an activity (pesticide, fertiliser, seed lot...). */
+export interface FarmActivityMaterial {
+  name: string;
+  quantity?: number;
+  unit?: string;
+}
+
+export const FARM_ACTIVITY_SOURCES = ['manual', 'marketplace_order', 'agent'] as const;
+export type FarmActivitySource = (typeof FARM_ACTIVITY_SOURCES)[number];
+
+/**
+ * One logged farm operation. `id` MAY be client-generated: mobile captures
+ * offline with a UUID and the create endpoint is idempotent on (id), so an
+ * offline-queue replay cannot duplicate the record. `version`/`clientId`
+ * follow the same offline-sync convention as plots and plantings.
+ */
+export interface FarmActivity {
+  id: string;
+  plotId: string;
+  plantingId?: string;
+  type: FarmActivityType;
+  /** ISO date (or datetime) the operation happened — not when it was logged. */
+  activityDate: string;
+  materials: FarmActivityMaterial[];
+  notes?: string;
+  /** How the record was captured — provenance, never silently 'manual'. */
+  source: FarmActivitySource;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+  clientId?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Field trial observations (wave AG4) — the capture channel for the    */
+/* Nigerian calibration programme. Observations are EVIDENCE, not       */
+/* calibration: the provenance ladder advances only through human       */
+/* agronomist review, never automatically by observation count.         */
+/* ------------------------------------------------------------------ */
+
+export const TRIAL_MEASUREMENTS = [
+  'kc_estimate',
+  'gdd_stage_observed',
+  'soil_moisture_pct',
+  'eto_mm',
+  'spray_efficacy_pct',
+  'yield_kg'
+] as const;
+export type TrialMeasurement = (typeof TRIAL_MEASUREMENTS)[number];
+
+export interface TrialObservation {
+  id: string;
+  /** Who recorded it (farmer, field agent, agronomist). */
+  observerUserId: string;
+  /** Linked plot when observed on a registered farm (no FK — optional). */
+  plotId?: string;
+  /** Nigerian state the observation was taken in. */
+  state: string;
+  latitude: number;
+  longitude: number;
+  crop: string;
+  measurement: TrialMeasurement;
+  value: number;
+  observedAt: string;
+  notes?: string;
+  createdAt: string;
+}
