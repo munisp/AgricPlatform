@@ -1534,8 +1534,69 @@ export const en = {
     verdict: { good: 'Good', marginal: 'Marginal', poor: 'Poor', fly: 'Fly', nofly: 'No-fly' },
     risk: { low: 'Low', moderate: 'Moderate', high: 'High' },
     loadError: 'Could not load the agronomy data.'
-  }
+  },
   // --- end agronomy ---
+  // --- wave AG6: AG4 surfaces (soil, outlook, NDVI, pest photo, credit readiness) ---
+  agronomyAg4: {
+    soilTitle: 'Soil profile',
+    soilNote: 'Soil texture and water holding for this point.',
+    soilTexture: 'Texture',
+    soilPh: 'pH',
+    soilWater: 'Root-zone water',
+    soilOrganic: 'Organic carbon',
+    soilClay: 'Clay',
+    soilSand: 'Sand',
+    soilSilt: 'Silt',
+    seasonalTitle: 'Season outlook',
+    seasonalNote: 'Coming months — guidance only, skill is low in the tropics.',
+    seasonalSkill: 'Low-skill guidance',
+    seasonalMonth: 'Month',
+    ndviTitle: 'Crop health (satellite)',
+    ndviNote: 'NDVI trend over recent weeks.',
+    ndviStatusHealthy: 'Healthy',
+    ndviStatusWatch: 'Watch',
+    ndviStatusStress: 'Stress',
+    ndviMean: 'Average NDVI',
+    ndviTrend: 'Trend',
+    ndviLatest: 'Latest',
+    pestPhotoTitle: 'Pest photo check',
+    pestPhotoNote: 'Send a crop photo. A person reviews every result.',
+    pestPhotoCrop: 'Crop (optional)',
+    pestPhotoPick: 'Choose photo',
+    pestPhotoAction: 'Check photo',
+    pestPhotoEmpty: 'Choose a photo first.',
+    pestPhotoResult: 'Best matches',
+    pestPhotoReading: 'Reading photo…',
+    pestPhotoConfidence: 'match {pct}%',
+    pestPhotoNoMatch: 'No match found.',
+    pestPhotoReview: 'Agronomist review pending — not a final diagnosis.',
+    creditTitle: 'Credit readiness',
+    creditNote: 'See what helps your loan case. Advice only — not a loan decision.',
+    creditPlotId: 'Plot ID',
+    creditAction: 'Check readiness',
+    creditEmpty: 'Enter a plot ID to check.',
+    creditScore: 'Score {score} of 100',
+    creditBandNascent: 'Starting',
+    creditBandEmerging: 'Growing',
+    creditBandEstablished: 'Established',
+    creditBandStrong: 'Strong',
+    creditFactors: 'What counts',
+    creditDisclaimer: 'Advice only — not a credit decision.'
+  },
+  // --- end agronomyAg4 ---
+  // --- wave AG6: first-run checklist (novice onboarding) ---
+  firstRun: {
+    title: 'Start here',
+    subtitle: '4 quick steps to set up.',
+    progress: '{done} of {total} done',
+    hide: 'Hide',
+    done: 'Done',
+    itemFarm: 'Add your first farm',
+    itemWeather: 'Check your field weather',
+    itemMarket: 'See market prices',
+    itemLesson: 'Finish one lesson'
+  }
+  // --- end firstRun ---
 
 };
 
