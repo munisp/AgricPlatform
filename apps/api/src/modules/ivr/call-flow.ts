@@ -1,5 +1,12 @@
 import type { KycTier } from '@agric-platform/shared';
 import { intentForDtmf, type VoiceIntentId } from '../voice/intent-router.js';
+import {
+  IVR_LANGUAGE_OPTIONS,
+  IVR_PROMPTS,
+  ivrT,
+  ivrText,
+  type IvrLanguageCode
+} from './ivr-i18n.js';
 
 /**
  * IVR call-flow engine (wave P6a) — a pure, deterministic state machine for
@@ -8,8 +15,13 @@ import { intentForDtmf, type VoiceIntentId } from '../voice/intent-router.js';
  * menu needs, and receives the next state, the Voice XML actions to render
  * and an optional side effect (agent callback request) for the service layer.
  *
- * Outbound TTS note: every spoken string lives in the PROMPTS map below as
- * plain English text. Professional voice recording / TTS voice selection is a
+ * Wave AG10: the whole call runs in the caller's language (en/ha/yo/ig/pcm
+ * via ivr-i18n.ts) — the caller passes the resolved `lang` per turn, menu 7
+ * changes it (the service persists the override), and menu 6 speaks the
+ * weather forecast for the caller's profile state. The Voice Teller account
+ * menu (Stage 27) keeps its own per-locale speech templates.
+ *
+ * Outbound TTS note: professional voice recording / TTS voice selection is a
  * provider-side external concern (Africa's Talking `voice` attribute or
  * pre-recorded `<Play>` URLs) and intentionally out of scope here.
  */
@@ -19,7 +31,7 @@ export const IVR_GET_DIGITS_TIMEOUT_SECONDS = 5;
 /** Invalid/timeout re-prompts tolerated before the call ends politely. */
 export const IVR_MAX_STRIKES = 3;
 
-export type IvrMenuId = 'main' | 'price_select' | 'account_menu' | 'account_pin';
+export type IvrMenuId = 'main' | 'price_select' | 'account_menu' | 'account_pin' | 'language_select';
 
 export interface IvrCallState {
   menu: IvrMenuId;
@@ -45,6 +57,12 @@ export interface IvrMenuData {
   }>;
   /** Latest advisory for the caller's state (or national fallback). */
   advisory?: { title: string; summary: string; kind: string };
+  /**
+   * Weather snapshot for the caller's profile state (wave AG10). Absent
+   * when the caller has no profile location or the feed failed — menu 6
+   * then answers honestly (never a fabricated forecast).
+   */
+  weather?: { state: string; temperatureCelsius: number; outlook: string };
   /** Caller's registration snapshot when the phone number is known. */
   caller?: {
     fullName: string;
@@ -72,7 +90,13 @@ export type IvrEffect =
    * unavailable/locked/wrong-PIN turn). The engine returns NO actions for
    * this turn — the service's resolved turn replaces it wholesale.
    */
-  | { type: 'voice_intent'; intent: VoiceIntentId; pin: string };
+  | { type: 'voice_intent'; intent: VoiceIntentId; pin: string }
+  /**
+   * Language change (wave AG10): the engine already rendered this turn in
+   * the NEW language; the service persists the per-phone override so the
+   * next callback (and the next call) resolves it.
+   */
+  | { type: 'set_language'; lang: IvrLanguageCode };
 
 export type IvrOutcome = 'completed' | 'abandoned' | 'escalated';
 
@@ -97,40 +121,10 @@ export interface IvrTurn {
 }
 
 /**
- * Spoken prompt strings. Plain-English text only — voice talent recording or
- * TTS voice/gender selection is configured on the telephony provider side
- * (Africa's Talking dashboard / `voice` attribute), not in this codebase.
+ * English prompt table, kept exported under the wave P6a name for the
+ * pre-AG10 specs and as the fallback table.
  */
-export const PROMPTS = {
-  welcome: 'Welcome to AgricPlatform voice service.',
-  main_menu:
-    'Press 1 for commodity prices. Press 2 for crop advisory. ' +
-    'Press 3 for your registration status. Press 4 for your course enrolment status. ' +
-    'Press 9 to repeat this menu. Press 0 to speak to an agent.',
-  invalid_choice: 'Sorry, that was not a valid choice.',
-  no_input: 'We did not hear any input.',
-  too_many_attempts: 'Too many invalid entries. Thank you for calling AgricPlatform. Goodbye.',
-  goodbye: 'Thank you for calling AgricPlatform. Goodbye.',
-  no_prices: 'There are no market prices available right now. Please try again later.',
-  price_prompt: 'Select a crop.',
-  invalid_crop: 'Sorry, that crop number is not on the list.',
-  no_advisory: 'There is no crop advisory available right now. Please try again later.',
-  not_registered:
-    'This phone number is not registered on AgricPlatform. ' +
-    'Please register using our U S S D menu or mobile app, then call again.',
-  no_courses: 'You are not enrolled in any courses yet.',
-  escalation:
-    'Please hold while we connect you to an AgricPlatform agent. ' +
-    'If no agent is available, we will call you back on this number.',
-  // Stage 27 Voice Teller (flag-gated; spoken only when data.voiceTeller.enabled).
-  main_menu_teller_suffix: 'Press 5 for your account services.',
-  account_menu:
-    'Account services. Press 1 for your savings balance. Press 2 for your agent float balance. ' +
-    'Press 3 for your next loan installment. Press 4 for your V S L A position. ' +
-    'Press 5 for your voucher status. Press 9 to repeat this menu. Press 0 to speak to an agent.',
-  account_pin: 'Please enter your 4 digit security PIN.',
-  pin_invalid_format: 'The PIN must be exactly 4 digits.'
-} as const;
+export const PROMPTS = IVR_PROMPTS.en;
 
 export function initialIvrState(): IvrCallState {
   return { menu: 'main', strikes: 0 };
@@ -166,23 +160,25 @@ function askPin(prompt: string): IvrAction {
  * when the flag is on (callers on a flag-off call hear — and can reach —
  * exactly the pre-teller menu).
  */
-export function mainMenuPrompt(data: IvrMenuData): string {
+export function mainMenuPrompt(data: IvrMenuData, lang: IvrLanguageCode = 'en'): string {
   return data.voiceTeller?.enabled
-    ? `${PROMPTS.main_menu} ${PROMPTS.main_menu_teller_suffix}`
-    : PROMPTS.main_menu;
+    ? `${ivrT(lang, 'main_menu')} ${ivrT(lang, 'main_menu_teller_suffix')}`
+    : ivrT(lang, 'main_menu');
 }
 
 /** Re-prompt text per menu (timeouts/invalid entries re-ask the same menu). */
-function promptFor(state: IvrCallState, data: IvrMenuData): string {
+function promptFor(state: IvrCallState, data: IvrMenuData, lang: IvrLanguageCode): string {
   switch (state.menu) {
     case 'price_select':
-      return PROMPTS.price_prompt;
+      return ivrT(lang, 'price_prompt');
     case 'account_menu':
-      return PROMPTS.account_menu;
+      return ivrT(lang, 'account_menu');
     case 'account_pin':
-      return PROMPTS.account_pin;
+      return ivrT(lang, 'account_pin');
+    case 'language_select':
+      return ivrT(lang, 'language_menu');
     default:
-      return mainMenuPrompt(data);
+      return mainMenuPrompt(data, lang);
   }
 }
 
@@ -199,42 +195,64 @@ export function formatKycTier(tier: KycTier): string {
   return tier.replace('_', ' ');
 }
 
-function cropMenuPrompt(prices: IvrMenuData['prices']): string {
+function cropMenuPrompt(prices: IvrMenuData['prices'], lang: IvrLanguageCode): string {
   const options = prices
     .slice(0, 6)
     .map((price, index) => `Press ${index + 1} for ${price.crop}.`)
     .join(' ');
-  return `${PROMPTS.price_prompt} ${options}`;
+  return `${ivrT(lang, 'price_prompt')} ${options}`;
 }
 
-function priceSummary(price: IvrMenuData['prices'][number]): string {
+function priceSummary(price: IvrMenuData['prices'][number], lang: IvrLanguageCode): string {
   const day = price.observedAt.slice(0, 10);
   return (
-    `${price.crop} is ${formatPriceNgn(price.priceNgn)} at ${price.market} market, ` +
-    `${price.state}. Recorded on ${day}. ${PROMPTS.goodbye}`
+    ivrText(lang, 'price_line', {
+      crop: price.crop,
+      price: formatPriceNgn(price.priceNgn),
+      market: price.market,
+      state: price.state,
+      day
+    }) + ` ${ivrT(lang, 'goodbye')}`
   );
 }
 
-function advisorySummary(advisory: NonNullable<IvrMenuData['advisory']>): string {
-  return `Latest crop advisory: ${advisory.title}. ${advisory.summary} ${PROMPTS.goodbye}`;
-}
-
-function registrationSummary(caller: NonNullable<IvrMenuData['caller']>): string {
+function advisorySummary(
+  advisory: NonNullable<IvrMenuData['advisory']>,
+  lang: IvrLanguageCode
+): string {
   return (
-    `${caller.fullName}, you are registered on AgricPlatform with K Y C ` +
-    `${formatKycTier(caller.kycTier)}. Your profile is ${caller.profileCompleteness} percent ` +
-    `complete. ${PROMPTS.goodbye}`
+    ivrText(lang, 'advisory_line', { title: advisory.title, summary: advisory.summary }) +
+    ` ${ivrT(lang, 'goodbye')}`
   );
 }
 
-function enrolmentSummary(caller: NonNullable<IvrMenuData['caller']>): string {
+function registrationSummary(
+  caller: NonNullable<IvrMenuData['caller']>,
+  lang: IvrLanguageCode
+): string {
+  return (
+    ivrText(lang, 'registration_line', {
+      name: caller.fullName,
+      tier: formatKycTier(caller.kycTier),
+      percent: String(caller.profileCompleteness)
+    }) + ` ${ivrT(lang, 'goodbye')}`
+  );
+}
+
+function enrolmentSummary(
+  caller: NonNullable<IvrMenuData['caller']>,
+  lang: IvrLanguageCode
+): string {
   if (caller.enrolments.total === 0) {
-    return `${PROMPTS.no_courses} ${PROMPTS.goodbye}`;
+    return `${ivrT(lang, 'no_courses')} ${ivrT(lang, 'goodbye')}`;
   }
   const { total, inProgress, completed } = caller.enrolments;
   return (
-    `You are enrolled in ${total} ${total === 1 ? 'course' : 'courses'}: ` +
-    `${inProgress} in progress and ${completed} completed. ${PROMPTS.goodbye}`
+    ivrText(lang, 'enrolment_line', {
+      total: String(total),
+      inProgress: String(inProgress),
+      completed: String(completed)
+    }) + ` ${ivrT(lang, 'goodbye')}`
   );
 }
 
@@ -242,45 +260,54 @@ function enrolmentSummary(caller: NonNullable<IvrMenuData['caller']>): string {
  * Advances the machine one turn. `digits` is the Africa's Talking
  * `dtmfDigits` field for this callback: `undefined` on the opening ring (no
  * prior session) and the empty string when the caller let the GetDigits
- * timeout lapse. A timeout counts as an invalid entry (strike).
+ * timeout lapse. A timeout counts as an invalid entry (strike). `lang` is
+ * the caller's resolved language for this turn (wave AG10).
  */
 export function handleIvrTurn(
   state: IvrCallState,
   digits: string | undefined,
-  data: IvrMenuData
+  data: IvrMenuData,
+  lang: IvrLanguageCode = 'en'
 ): IvrTurn {
   if (digits === undefined) {
     // Opening ring: greet and present the main menu.
     return {
       state: initialIvrState(),
-      actions: [say(PROMPTS.welcome), ask(mainMenuPrompt(data))],
+      actions: [say(ivrT(lang, 'welcome')), ask(mainMenuPrompt(data, lang))],
       end: false
     };
   }
   const input = digits.trim();
   if (input === '') {
-    return reprompt(state, PROMPTS.no_input, data);
+    return reprompt(state, ivrT(lang, 'no_input'), data, lang);
   }
 
   switch (state.menu) {
     case 'main':
-      return handleMain(state, input, data);
+      return handleMain(state, input, data, lang);
     case 'price_select':
-      return handlePriceSelect(state, input, data);
+      return handlePriceSelect(state, input, data, lang);
     case 'account_menu':
-      return handleAccountMenu(state, input, data);
+      return handleAccountMenu(state, input, data, lang);
     case 'account_pin':
-      return handleAccountPin(state, input, data);
+      return handleAccountPin(state, input, data, lang);
+    case 'language_select':
+      return handleLanguageSelect(state, input, data, lang);
   }
 }
 
 /** Invalid-entry path shared by every menu: strike, re-prompt or END at 3. */
-function reprompt(state: IvrCallState, reason: string, data: IvrMenuData): IvrTurn {
+function reprompt(
+  state: IvrCallState,
+  reason: string,
+  data: IvrMenuData,
+  lang: IvrLanguageCode
+): IvrTurn {
   const strikes = state.strikes + 1;
   if (strikes >= IVR_MAX_STRIKES) {
-    return endTurn({ ...state, strikes }, PROMPTS.too_many_attempts, 'abandoned');
+    return endTurn({ ...state, strikes }, ivrT(lang, 'too_many_attempts'), 'abandoned');
   }
-  const prompt = promptFor(state, data);
+  const prompt = promptFor(state, data, lang);
   return {
     state: { ...state, strikes },
     actions: [say(reason), state.menu === 'account_pin' ? askPin(prompt) : ask(prompt)],
@@ -288,77 +315,151 @@ function reprompt(state: IvrCallState, reason: string, data: IvrMenuData): IvrTu
   };
 }
 
-function handleMain(state: IvrCallState, input: string, data: IvrMenuData): IvrTurn {
+function handleMain(
+  state: IvrCallState,
+  input: string,
+  data: IvrMenuData,
+  lang: IvrLanguageCode
+): IvrTurn {
   switch (input) {
     case '1': {
       const crops = data.prices.slice(0, 6);
       if (crops.length === 0) {
-        return endTurn(state, `${PROMPTS.no_prices} ${PROMPTS.goodbye}`, 'completed');
+        return endTurn(state, `${ivrT(lang, 'no_prices')} ${ivrT(lang, 'goodbye')}`, 'completed');
       }
       return {
         state: { menu: 'price_select', strikes: 0 },
-        actions: [ask(cropMenuPrompt(crops))],
+        actions: [ask(cropMenuPrompt(crops, lang))],
         end: false
       };
     }
     case '2': {
       if (!data.advisory) {
-        return endTurn(state, `${PROMPTS.no_advisory} ${PROMPTS.goodbye}`, 'completed');
+        return endTurn(state, `${ivrT(lang, 'no_advisory')} ${ivrT(lang, 'goodbye')}`, 'completed');
       }
-      return endTurn(state, advisorySummary(data.advisory), 'completed');
+      return endTurn(state, advisorySummary(data.advisory, lang), 'completed');
     }
     case '3': {
       if (!data.caller) {
-        return endTurn(state, PROMPTS.not_registered, 'completed');
+        return endTurn(state, ivrT(lang, 'not_registered'), 'completed');
       }
-      return endTurn(state, registrationSummary(data.caller), 'completed');
+      return endTurn(state, registrationSummary(data.caller, lang), 'completed');
     }
     case '4': {
       if (!data.caller) {
-        return endTurn(state, PROMPTS.not_registered, 'completed');
+        return endTurn(state, ivrT(lang, 'not_registered'), 'completed');
       }
-      return endTurn(state, enrolmentSummary(data.caller), 'completed');
+      return endTurn(state, enrolmentSummary(data.caller, lang), 'completed');
     }
     case '5': {
       // Stage 27 Voice Teller: the account menu is reachable only when the
       // flag is on for this call (it is also unspoken otherwise, so a
       // flag-off caller dialling 5 hears the standard invalid-entry path).
       if (!data.voiceTeller?.enabled) {
-        return reprompt(state, PROMPTS.invalid_choice, data);
+        return reprompt(state, ivrT(lang, 'invalid_choice'), data, lang);
       }
       if (!data.voiceTeller.registered) {
-        return endTurn(state, PROMPTS.not_registered, 'completed');
+        return endTurn(state, ivrT(lang, 'not_registered'), 'completed');
       }
       return {
         state: { menu: 'account_menu', strikes: 0 },
-        actions: [ask(PROMPTS.account_menu)],
+        actions: [ask(ivrT(lang, 'account_menu'))],
+        end: false
+      };
+    }
+    case '6': {
+      // Weather (wave AG10): the caller's profile-state forecast, gathered
+      // by the service; no profile location → honest guidance, never a
+      // fabricated forecast.
+      if (!data.weather) {
+        return endTurn(state, `${ivrT(lang, 'weather_none')} ${ivrT(lang, 'goodbye')}`, 'completed');
+      }
+      return endTurn(
+        state,
+        ivrText(lang, 'weather_line', {
+          state: data.weather.state,
+          temperature: String(data.weather.temperatureCelsius),
+          outlook: data.weather.outlook
+        }) + ` ${ivrT(lang, 'goodbye')}`,
+        'completed'
+      );
+    }
+    case '7': {
+      return {
+        state: { menu: 'language_select', strikes: 0 },
+        actions: [ask(ivrT(lang, 'language_menu'))],
         end: false
       };
     }
     case '9':
       // Repeat the menu without touching the strike counter.
-      return { state, actions: [ask(mainMenuPrompt(data))], end: false };
+      return { state, actions: [ask(mainMenuPrompt(data, lang))], end: false };
     case '0':
       return {
         state,
-        actions: [say(PROMPTS.escalation), { type: 'enqueue' }],
+        actions: [say(ivrT(lang, 'escalation')), { type: 'enqueue' }],
         end: true,
         outcome: 'escalated',
         effect: { type: 'callback_request' }
       };
     default:
-      return reprompt(state, PROMPTS.invalid_choice, data);
+      return reprompt(state, ivrT(lang, 'invalid_choice'), data, lang);
   }
 }
 
-function handlePriceSelect(state: IvrCallState, input: string, data: IvrMenuData): IvrTurn {
+function handlePriceSelect(
+  state: IvrCallState,
+  input: string,
+  data: IvrMenuData,
+  lang: IvrLanguageCode
+): IvrTurn {
   const crops = data.prices.slice(0, 6);
   const index = Number.parseInt(input, 10);
   const price = crops[index - 1];
   if (!price) {
-    return reprompt(state, PROMPTS.invalid_crop, data);
+    return reprompt(state, ivrT(lang, 'invalid_crop'), data, lang);
   }
-  return endTurn(initialIvrState(), priceSummary(price), 'completed');
+  return endTurn(initialIvrState(), priceSummary(price, lang), 'completed');
+}
+
+/**
+ * Language selection (wave AG10): a valid pick emits the set_language
+ * effect (the service persists the per-phone override) and re-asks the
+ * main menu in the NEW language within the same call.
+ */
+function handleLanguageSelect(
+  state: IvrCallState,
+  input: string,
+  data: IvrMenuData,
+  lang: IvrLanguageCode
+): IvrTurn {
+  const pick = Number.parseInt(input, 10);
+  const option = IVR_LANGUAGE_OPTIONS[pick - 1];
+  if (option) {
+    return {
+      state: { menu: 'main', strikes: 0 },
+      actions: [
+        say(ivrText(option.code, 'language_set', { language: option.label })),
+        ask(mainMenuPrompt(data, option.code))
+      ],
+      end: false,
+      effect: { type: 'set_language', lang: option.code }
+    };
+  }
+  switch (input) {
+    case '9':
+      return { state, actions: [ask(ivrT(lang, 'language_menu'))], end: false };
+    case '0':
+      return {
+        state,
+        actions: [say(ivrT(lang, 'escalation')), { type: 'enqueue' }],
+        end: true,
+        outcome: 'escalated',
+        effect: { type: 'callback_request' }
+      };
+    default:
+      return reprompt(state, ivrT(lang, 'invalid_choice'), data, lang);
+  }
 }
 
 /**
@@ -367,28 +468,33 @@ function handlePriceSelect(state: IvrCallState, input: string, data: IvrMenuData
  * mapping share one source). A resolved intent moves to PIN collection —
  * the engine never answers account questions itself.
  */
-function handleAccountMenu(state: IvrCallState, input: string, data: IvrMenuData): IvrTurn {
+function handleAccountMenu(
+  state: IvrCallState,
+  input: string,
+  data: IvrMenuData,
+  lang: IvrLanguageCode
+): IvrTurn {
   const intent = intentForDtmf(input);
   if (intent) {
     return {
       state: { menu: 'account_pin', strikes: 0, pendingIntent: intent },
-      actions: [askPin(PROMPTS.account_pin)],
+      actions: [askPin(ivrT(lang, 'account_pin'))],
       end: false
     };
   }
   switch (input) {
     case '9':
-      return { state, actions: [ask(PROMPTS.account_menu)], end: false };
+      return { state, actions: [ask(ivrT(lang, 'account_menu'))], end: false };
     case '0':
       return {
         state,
-        actions: [say(PROMPTS.escalation), { type: 'enqueue' }],
+        actions: [say(ivrT(lang, 'escalation')), { type: 'enqueue' }],
         end: true,
         outcome: 'escalated',
         effect: { type: 'callback_request' }
       };
     default:
-      return reprompt(state, PROMPTS.invalid_choice, data);
+      return reprompt(state, ivrT(lang, 'invalid_choice'), data, lang);
   }
 }
 
@@ -398,14 +504,19 @@ function handleAccountMenu(state: IvrCallState, input: string, data: IvrMenuData
  * effect. Verification, read-model access and answer rendering all live in
  * VoiceTellerService.resolvePinTurn; the engine stays I/O-free.
  */
-function handleAccountPin(state: IvrCallState, input: string, data: IvrMenuData): IvrTurn {
+function handleAccountPin(
+  state: IvrCallState,
+  input: string,
+  data: IvrMenuData,
+  lang: IvrLanguageCode
+): IvrTurn {
   const intent = state.pendingIntent;
   if (!intent) {
     // Defensive: a PIN turn without a pending intent restarts the menu.
-    return { state: initialIvrState(), actions: [ask(mainMenuPrompt(data))], end: false };
+    return { state: initialIvrState(), actions: [ask(mainMenuPrompt(data, lang))], end: false };
   }
   if (!/^[0-9]{4}$/.test(input)) {
-    return reprompt(state, PROMPTS.pin_invalid_format, data);
+    return reprompt(state, ivrT(lang, 'pin_invalid_format'), data, lang);
   }
   return {
     state: { menu: 'account_pin', strikes: state.strikes, pendingIntent: intent },
