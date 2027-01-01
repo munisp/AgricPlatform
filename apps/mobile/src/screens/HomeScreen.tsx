@@ -12,6 +12,7 @@ import {
   listOpportunities
 } from '../api/endpoints';
 import type { MyPathwayEnrolmentSummary, WeatherSnapshot } from '../api/types';
+import { FirstRunCard, type FirstRunItem } from '../components/FirstRunCard';
 import { Card, CardTitle, Loading, Muted, MetricTile, PrimaryButton, SectionCard, tokens } from './ui';
 
 interface DashboardData {
@@ -26,6 +27,8 @@ interface DashboardData {
   activeOrders: number | null;
   /** Session roles — drive hub tile ordering (best-effort). */
   roles: string[];
+  /** Session user id — scopes the wave-AG6 first-run checklist storage. */
+  userId: string | null;
 }
 
 /** Orders that still need the farmer's attention. */
@@ -39,18 +42,21 @@ const ACTIVE_ORDER_STATUSES = new Set(['placed', 'deposit_paid', 'in_fulfilment'
 export interface HubTile {
   id: string;
   label: string;
+  /** Wave AG6: pictogram inside the glyph tile — always paired with the
+   *  text label, never icon-only (low-literacy navigation aid). */
+  icon: string;
 }
 
 export const HUB_TILES: HubTile[] = [
-  { id: 'courses', label: 'Browse courses' },
-  { id: 'marketplace', label: 'Browse marketplace' },
-  { id: 'orders', label: 'My orders' },
-  { id: 'notifications', label: 'Notifications' },
-  { id: 'livestock', label: 'My livestock' },
-  { id: 'farms', label: 'My plots' },
-  { id: 'agronomy', label: 'Agronomy advisor' },
-  { id: 'agentQueue', label: 'My field queue' },
-  { id: 'profile', label: 'View profile' }
+  { id: 'courses', label: 'Browse courses', icon: '📚' },
+  { id: 'marketplace', label: 'Browse marketplace', icon: '🧺' },
+  { id: 'orders', label: 'My orders', icon: '📦' },
+  { id: 'notifications', label: 'Notifications', icon: '🔔' },
+  { id: 'livestock', label: 'My livestock', icon: '🐄' },
+  { id: 'farms', label: 'My plots', icon: '🌱' },
+  { id: 'agronomy', label: 'Agronomy advisor', icon: '🌿' },
+  { id: 'agentQueue', label: 'My field queue', icon: '🗂️' },
+  { id: 'profile', label: 'View profile', icon: '👤' }
 ];
 
 /** Tiles a role uses most, surfaced first (unlisted tiles keep default order). */
@@ -167,7 +173,8 @@ export function HomeScreen({
         pendingHealthTasks: farm.health?.pending ?? null,
         overdueHealthTasks: farm.health?.overdue ?? null,
         activeOrders: farm.orders,
-        roles: session?.user.roles ?? []
+        roles: session?.user.roles ?? [],
+        userId: session?.user.id ?? null
       });
     } catch (err) {
       if (isAbortError(err)) return;
@@ -222,8 +229,23 @@ export function HomeScreen({
     data.roles
   );
 
+  // Wave AG6: first-run checklist items reuse the hub openers; an item is
+  // only listed when its destination is wired for this user.
+  const firstRunCandidates: Array<Omit<FirstRunItem, 'onOpen'> & { onOpen?: () => void }> = [
+    { id: 'farms', icon: '🌱', label: 'Add your first plot', onOpen: onOpenFarms },
+    { id: 'agronomy', icon: '🌿', label: 'Check your field weather', onOpen: onOpenAgronomy },
+    { id: 'marketplace', icon: '🧺', label: 'See market prices', onOpen: onOpenMarketplace },
+    { id: 'courses', icon: '📚', label: 'Finish one lesson', onOpen: onOpenCourses }
+  ];
+  const firstRunItems: FirstRunItem[] = firstRunCandidates.flatMap((item) =>
+    typeof item.onOpen === 'function'
+      ? [{ id: item.id, icon: item.icon, label: item.label, onOpen: item.onOpen }]
+      : []
+  );
+
   return (
     <ScrollView contentContainerStyle={styles.container}>
+      {data.userId ? <FirstRunCard userId={data.userId} items={firstRunItems} /> : null}
       <SectionCard kicker="Learning" title="Training progress">
         {data.pathways.length === 0 ? (
           <Muted>No pathway enrolments yet — enrol from the courses tab to get started.</Muted>
@@ -277,7 +299,9 @@ export function HomeScreen({
               style={styles.hubTile}
             >
               <View style={styles.hubGlyph} accessibilityElementsHidden importantForAccessibility="no">
-                <View style={styles.hubGlyphMark} />
+                {/* Wave AG6: real pictogram per destination — the old mark
+                    was the same shape on every tile, which helped no one. */}
+                <Text style={styles.hubGlyphIcon}>{tile.icon}</Text>
               </View>
               <Text style={styles.hubLabel}>{tile.label}</Text>
             </Pressable>
@@ -313,14 +337,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: tokens.spacing[2]
   },
-  hubGlyphMark: {
-    width: 16,
-    height: 16,
-    backgroundColor: tokens.colors.green600,
-    borderTopLeftRadius: 10,
-    borderTopRightRadius: 3,
-    borderBottomLeftRadius: 3,
-    borderBottomRightRadius: 10
-  },
+  hubGlyphIcon: { fontSize: 20 },
   hubLabel: { fontSize: tokens.type.sm, fontWeight: '700', color: tokens.colors.green900 }
 });
