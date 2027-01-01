@@ -37,7 +37,7 @@ describe('i18n foundations', () => {
     expect(screen.getByText('Skip to content')).toBeTruthy();
   });
 
-  it('empty ha/yo/ig dictionaries fall back to English', () => {
+  it('filled ha/yo/ig/pcm dictionaries translate where covered (wave AG6)', () => {
     window.localStorage.setItem('agric.locale', 'ha');
     render(
       <I18nProvider>
@@ -45,8 +45,21 @@ describe('i18n foundations', () => {
       </I18nProvider>
     );
     expect(screen.getByTestId('locale').textContent).toBe('ha');
-    expect(screen.getByTestId('title').textContent).toBe('Your farm operating system');
+    // Hausa translation where the wave-AG6 dictionary covers the key.
+    expect(screen.getByTestId('title').textContent).toBe('Tsarin aikin gonarku');
     expect(document.documentElement.lang).toBe('ha');
+  });
+
+  it('keys outside the translated subset still fall back to English', () => {
+    window.localStorage.setItem('agric.locale', 'ha');
+    render(
+      <I18nProvider>
+        <T k="adminStatus.title" />
+      </I18nProvider>
+    );
+    // adminStatus is deliberately untranslated pending native review —
+    // the runtime fallback must keep serving English for it.
+    expect(screen.getByText('Module status')).toBeTruthy();
   });
 
   it('switching locale persists to agric.locale and updates <html lang>', () => {
