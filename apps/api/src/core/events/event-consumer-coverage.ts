@@ -75,6 +75,10 @@ export { LENDER_ATTRIBUTION_EVENTS, PROJECTED_EVENT_NAMES, SENTINEL_EVENT_NAMES 
  */
 export const AUDIT_ONLY_EVENTS = [
   'advisory.content.published',
+  // Wave AG4: farm activity log records are evidence rows consumed by
+  // direct reads (traceability bundles, credit-readiness scoring) — the
+  // outbox row is the audit trail; no event-driven consumer by design.
+  'farms.activity.recorded',
   // GAP-M10: durable failure record emitted when a scheduled ingestion pass
   // exhausts its bounded retries — the audit trail IS the consumer.
   'advisory.market_data_ingestion.failed',
