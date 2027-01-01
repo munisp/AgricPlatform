@@ -4,6 +4,8 @@ import { DomainEventsService } from '../../core/domain-events.service.js';
 import { createInMemoryUserRepository } from '../../database/repositories/user.repository.js';
 import { InMemoryKeyValueStore } from '../../redis/key-value-store.js';
 import type { AdvisoryService } from '../advisory/advisory.service.js';
+import type { PriceWireService } from '../advisory/price-wire.service.js';
+import type { AgronomyService } from '../agronomy/agronomy.service.js';
 import type { IntegrationsService } from '../integrations/integrations.service.js';
 import type { LearningService } from '../learning/learning.service.js';
 import type { MarketplaceService } from '../marketplace/marketplace.service.js';
@@ -15,13 +17,26 @@ function msg(id: string, from: string, text: string) {
   return { providerMessageId: id, from, timestamp: '2025-06-01T00:00:00.000Z', type: 'text', text };
 }
 
+function imageMsg(id: string, from: string, mediaId: string, caption?: string) {
+  return {
+    providerMessageId: id,
+    from,
+    timestamp: '2025-06-01T00:00:00.000Z',
+    type: 'image',
+    mediaId,
+    caption
+  };
+}
+
 function build() {
   const integrations = {
-    deliverMessage: vi.fn(async () => ({ delivered: true }))
+    deliverMessage: vi.fn(async () => ({ delivered: true })),
+    downloadWhatsAppMedia: vi.fn(async () => 'YmFzZTY0')
   } as unknown as IntegrationsService;
   const users = new UsersService(createInMemoryUserRepository());
   const marketplace = {
-    createListing: vi.fn(async (input: Record<string, unknown>) => ({ id: 'listing-1', ...input }))
+    createListing: vi.fn(async (input: Record<string, unknown>) => ({ id: 'listing-1', ...input })),
+    listOrders: vi.fn(async () => [])
   } as unknown as MarketplaceService;
   const advisory = {
     list: vi.fn(async () => ({
@@ -56,6 +71,26 @@ function build() {
       location: { state: 'Kano', lga: 'Dala' }
     }))
   } as unknown as ProfilesService;
+  // Wave AG8 optional ports — appended constructor args, like Nest wiring.
+  const priceWire = {
+    wireMenuData: vi.fn(async () => ({
+      commodities: ['Maize', 'Rice'],
+      markets: { Maize: ['Dawanau', 'Bodija'], Rice: ['Dawanau'] },
+      quotes: {
+        'Maize¦Dawanau': { available: true, text: 'Maize at Dawanau: NGN 520/kg (live, 2025-06-01)' },
+        'Maize¦Bodija': { available: false }
+      }
+    }))
+  } as unknown as PriceWireService;
+  const agronomy = {
+    diagnosePestImage: vi.fn(async () => ({
+      candidates: [{ pestId: 'fall-armyworm', pestName: 'Fall armyworm', confidence: 0.82 }],
+      basis: 'live',
+      source: 'test',
+      reviewNote: 'Image diagnosis is advisory only.',
+      fetchedAt: '2025-06-01'
+    }))
+  } as unknown as AgronomyService;
   const kv = new InMemoryKeyValueStore();
   const service = new InboundConversationsService(
     integrations,
@@ -65,9 +100,13 @@ function build() {
     learning,
     events,
     profiles,
-    kv
+    kv,
+    undefined,
+    undefined,
+    priceWire,
+    agronomy
   );
-  return { service, integrations, users, marketplace, advisory, learning, events, profiles, kv };
+  return { service, integrations, users, marketplace, advisory, learning, events, profiles, kv, priceWire, agronomy };
 }
 
 describe('InboundConversationsService', () => {
@@ -102,7 +141,8 @@ describe('InboundConversationsService', () => {
     expect(integrations.deliverMessage).toHaveBeenCalledTimes(6);
     expect(integrations.deliverMessage).toHaveBeenLastCalledWith('whatsapp', {
       to: '+234810',
-      text: expect.stringContaining('Listing published')
+      text: expect.stringContaining('Listing published'),
+      sessionReply: true
     });
     // Workflow state is cleared after completion.
     expect(await service['kv'].get('wa:flow:+234810')).toBeUndefined();
@@ -242,7 +282,8 @@ describe('InboundConversationsService', () => {
     expect(results[0].reply).toContain('Welcome to AgricPlatform');
     expect(integrations.deliverMessage).toHaveBeenCalledWith('whatsapp', {
       to: '234810',
-      text: expect.stringContaining('Welcome')
+      text: expect.stringContaining('Welcome'),
+      sessionReply: true
     });
   });
 
@@ -269,5 +310,229 @@ describe('InboundConversationsService', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(integrations.deliverMessage).toHaveBeenCalledTimes(1);
+  });
+
+  describe('wave AG8: STOP/START opt-out (Meta policy)', () => {
+    it('honours STOP, suppresses everything else, and re-enables on START', async () => {
+      const { service, kv } = build();
+      const stop = await service.handleInbound([msg('m1', '+234810', 'STOP')]);
+      expect(stop[0].action).toEqual({ type: 'opt_out' });
+      expect(stop[0].reply).toContain('stopped');
+      // Both phone variants are flagged (inbound raw, outbound E.164).
+      expect(await kv.get('wa:optout:+234810')).toBe('1');
+      const during = await service.handleInbound([msg('m2', '+234810', '1')]);
+      expect(during[0].reply).toContain('Reply START');
+      expect(during[0].action).toBeUndefined();
+      const start = await service.handleInbound([msg('m3', '+234810', 'START')]);
+      expect(start[0].action).toEqual({ type: 'opt_in' });
+      expect(await kv.get('wa:optout:+234810')).toBeUndefined();
+      const after = await service.handleInbound([msg('m4', '+234810', 'MENU')]);
+      expect(after[0].reply).toContain('Welcome to AgricPlatform');
+    });
+
+    it('matches the opt-out flag across phone formats', async () => {
+      const { service } = build();
+      await service.handleInbound([msg('m1', '234814', 'STOP')]);
+      // Sender variants map to the same person: the flag keyed '234814'
+      // is found for '+234814' lookups and vice versa.
+      const notice = await service.handleInbound([msg('m2', '234814', 'MENU')]);
+      expect(notice[0].reply).toContain('Reply START');
+    });
+  });
+
+  describe('wave AG8: per-phone language', () => {
+    it('switches the conversation language via menu 0 and persists it', async () => {
+      const { service, kv } = build();
+      const menu = await service.handleInbound([msg('m1', '+234820', '0')]);
+      expect(menu[0].reply).toContain('Language:');
+      const set = await service.handleInbound([msg('m2', '+234820', '2')]);
+      expect(set[0].action).toEqual({ type: 'set_language', lang: 'ha' });
+      // The confirmation already arrives in the NEW language.
+      expect(set[0].reply).toContain('An saita harshe zuwa Hausa');
+      expect(await kv.get('wa:lang:+234820')).toBe('ha');
+      const hausa = await service.handleInbound([msg('m3', '+234820', 'MENU')]);
+      expect(hausa[0].reply).toContain('Barka da zuwa');
+    });
+
+    it('falls back to the account preferredLanguage before English', async () => {
+      const { service, users } = build();
+      await users.create({
+        phone: '+234821',
+        fullName: 'Pidgin Farmer',
+        roles: ['farmer'],
+        preferredLanguage: 'pcm'
+      });
+      const r = await service.handleInbound([msg('m1', '+234821', 'hello')]);
+      expect(r[0].reply).toContain('Answer with number');
+    });
+
+    it('re-prompts the language menu on an invalid pick', async () => {
+      const { service } = build();
+      await service.handleInbound([msg('m1', '+234820', '0')]);
+      const r = await service.handleInbound([msg('m2', '+234820', '9')]);
+      expect(r[0].reply).toContain('Language:');
+      expect(r[0].action).toBeUndefined();
+    });
+  });
+
+  describe('wave AG8: market prices', () => {
+    it('walks the price check with service-injected choices', async () => {
+      const { service } = build();
+      const menu = await service.handleInbound([msg('m1', '+234822', '3')]);
+      expect(menu[0].reply).toContain('Price check');
+      expect(menu[0].reply).toContain('1 Maize');
+      expect(menu[0].reply).toContain('2 Rice');
+      const markets = await service.handleInbound([msg('m2', '+234822', '1')]);
+      expect(markets[0].reply).toContain('Select market');
+      expect(markets[0].reply).toContain('1 Dawanau');
+      expect(markets[0].reply).toContain('2 Bodija');
+      const quote = await service.handleInbound([msg('m3', '+234822', '1')]);
+      expect(quote[0].reply).toContain('NGN 520/kg');
+    });
+
+    it('answers honestly when a quote is unavailable', async () => {
+      const { service } = build();
+      await service.handleInbound([msg('m1', '+234822', '3')]);
+      await service.handleInbound([msg('m2', '+234822', '1')]);
+      // Bodija has { available: false } in the fixture.
+      const quote = await service.handleInbound([msg('m3', '+234822', '2')]);
+      expect(quote[0].reply).toContain('Price unavailable');
+    });
+
+    it('answers honestly when no commodities are tracked', async () => {
+      const { service, priceWire } = build();
+      (priceWire.wireMenuData as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        commodities: [],
+        markets: {},
+        quotes: {}
+      });
+      const r = await service.handleInbound([msg('m1', '+234822', '3')]);
+      expect(r[0].reply).toContain('Price unavailable');
+    });
+  });
+
+  describe('wave AG8: order status and weather', () => {
+    it('honestly reports no orders, then lists the latest ones', async () => {
+      const { service, users, marketplace } = build();
+      await users.create({
+        phone: '+234823',
+        fullName: 'Buyer Farmer',
+        roles: ['buyer'],
+        preferredLanguage: 'en'
+      });
+      const none = await service.handleInbound([msg('m1', '+234823', '4')]);
+      expect(none[0].reply).toContain('no orders yet');
+      (marketplace.listOrders as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+        { id: 'ord-1', status: 'delivered', totalNaira: 125000 },
+        { id: 'ord-2', status: 'requested', totalNaira: 8000 }
+      ]);
+      const some = await service.handleInbound([msg('m2', '+234823', '4')]);
+      expect(some[0].reply).toContain('Your latest orders');
+      expect(some[0].reply).toContain('ord-1');
+      expect(some[0].reply).toContain('delivered');
+      expect(some[0].reply).toContain('125,000');
+    });
+
+    it('asks unregistered senders to register before order status', async () => {
+      const { service } = build();
+      const r = await service.handleInbound([msg('m1', '+234898', '4')]);
+      expect(r[0].reply).toContain('Register first');
+    });
+
+    it('answers the weather flow', async () => {
+      const { service, advisory } = build();
+      const ask = await service.handleInbound([msg('m1', '+234824', '5')]);
+      expect(ask[0].reply).toContain('Which state');
+      const r = await service.handleInbound([msg('m2', '+234824', 'Kano')]);
+      expect(advisory.weatherFor).toHaveBeenCalledWith('Kano');
+      expect(r[0].reply).toContain('Weather: 31C');
+      expect(r[0].reply).toContain('Dry spell');
+    });
+  });
+
+  describe('wave AG8: pest photo check', () => {
+    it('diagnoses a photo sent inside the pest flow', async () => {
+      const { service, users, integrations, agronomy } = build();
+      const user = await users.create({
+        phone: '+234825',
+        fullName: 'Pest Farmer',
+        roles: ['farmer'],
+        preferredLanguage: 'en'
+      });
+      const prompt = await service.handleInbound([msg('m1', '+234825', '6')]);
+      expect(prompt[0].reply).toContain('photo');
+      const r = await service.handleInbound([imageMsg('m2', '+234825', 'media-1', 'Maize')]);
+      expect(integrations.downloadWhatsAppMedia).toHaveBeenCalledWith('media-1');
+      expect(agronomy.diagnosePestImage).toHaveBeenCalledWith(
+        expect.objectContaining({ id: user.id }),
+        expect.objectContaining({ imageBase64: 'YmFzZTY0', crop: 'Maize' })
+      );
+      expect(r[0].reply).toContain('Pest photo check');
+      expect(r[0].reply).toContain('Fall armyworm (82%)');
+      // The flow is cleared after the photo is consumed.
+      expect(await service['kv'].get('wa:flow:+234825')).toBeUndefined();
+    });
+
+    it('re-prompts when the sender texts instead of sending a photo', async () => {
+      const { service } = build();
+      await service.handleInbound([msg('m1', '+234825', '6')]);
+      const r = await service.handleInbound([msg('m2', '+234825', 'it is yellow')]);
+      expect(r[0].reply).toContain('not a photo');
+    });
+
+    it('returns the menu for a photo outside the pest flow', async () => {
+      const { service } = build();
+      const r = await service.handleInbound([imageMsg('m1', '+234825', 'media-9')]);
+      expect(r[0].reply).toContain('Welcome to AgricPlatform');
+    });
+
+    it('fails honestly when the media download is unavailable (stub driver)', async () => {
+      const { service, users, integrations } = build();
+      await users.create({
+        phone: '+234826',
+        fullName: 'Stub Farmer',
+        roles: ['farmer'],
+        preferredLanguage: 'en'
+      });
+      (integrations.downloadWhatsAppMedia as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+        new Error("Provider 'whatsapp' is enabled but missing configuration")
+      );
+      await service.handleInbound([msg('m1', '+234826', '6')]);
+      const r = await service.handleInbound([imageMsg('m2', '+234826', 'media-1')]);
+      expect(r[0].reply).toContain('did not go through');
+    });
+  });
+
+  describe('wave AG8: interactive menus', () => {
+    it('sends the main menu as an interactive list when the live seam is available', async () => {
+      const { service, integrations } = build();
+      const seam = integrations as unknown as Record<string, unknown>;
+      seam.whatsAppInteractiveAvailable = vi.fn(() => true);
+      seam.deliverWhatsAppInteractive = vi.fn(async () => ({ delivered: true }));
+      const r = await service.handleInbound([msg('m1', '+234827', 'MENU')]);
+      expect(seam.deliverWhatsAppInteractive).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: '+234827',
+          buttonLabel: 'Options',
+          rows: expect.arrayContaining([
+            { id: '1', title: 'Sell produce' },
+            { id: '0', title: 'Language' }
+          ])
+        })
+      );
+      // The text fallback was NOT also sent.
+      expect(integrations.deliverMessage).not.toHaveBeenCalled();
+      expect(r[0].reply).toContain('Welcome to AgricPlatform');
+    });
+
+    it('falls back to text when the interactive send is not delivered', async () => {
+      const { service, integrations } = build();
+      const seam = integrations as unknown as Record<string, unknown>;
+      seam.whatsAppInteractiveAvailable = vi.fn(() => true);
+      seam.deliverWhatsAppInteractive = vi.fn(async () => ({ delivered: false }));
+      const r = await service.handleInbound([msg('m1', '+234827', 'MENU')]);
+      expect(integrations.deliverMessage).toHaveBeenCalledTimes(1);
+      expect(r[0].reply).toContain('Welcome to AgricPlatform');
+    });
   });
 });
