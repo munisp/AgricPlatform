@@ -241,6 +241,36 @@ describe('WhatsApp workflow router', () => {
     });
   });
 
+  describe('wave AG9: my money', () => {
+    it('emits money_request on menu 7 without opening a flow (service gates it)', () => {
+      const [turn] = run(['7']);
+      expect(turn.action).toEqual({ type: 'money_request' });
+      expect(turn.flow).toBeUndefined();
+    });
+
+    it('accepts the money keyword', () => {
+      const [turn] = run(['money']);
+      expect(turn.action).toEqual({ type: 'money_request' });
+    });
+
+    it('emits money_verify for a 6-digit code and keeps the flow for retries', () => {
+      const flow: WaFlow = { kind: 'money', step: 'await_code' };
+      const turn = routeWaMessage(flow, '482910');
+      expect(turn.action).toEqual({ type: 'money_verify', code: '482910' });
+      expect(turn.flow).toMatchObject({ kind: 'money', step: 'await_code' });
+    });
+
+    it('re-prompts on a non-code answer inside the money flow', () => {
+      // ("hello" would be caught by the global menu reset — it wins in every
+      // flow — so the non-code probe must avoid the global keywords.)
+      const flow: WaFlow = { kind: 'money', step: 'await_code' };
+      const turn = routeWaMessage(flow, 'banana');
+      expect(turn.action).toBeUndefined();
+      expect(turn.flow).toMatchObject({ kind: 'money' });
+      expect(turn.reply).toContain('6-digit code');
+    });
+  });
+
   describe('wave AG8: localisation', () => {
     it('renders the menu in the sender language', () => {
       const [hausa] = [routeWaMessage(undefined, 'MENU', 'ha')];
