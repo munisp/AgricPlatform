@@ -22,6 +22,8 @@ export default defineConfig({
       { find: 'expo-constants', replacement: mock('expo-constants.ts') },
       { find: 'expo-secure-store', replacement: mock('expo-secure-store.ts') },
       { find: 'expo-location', replacement: mock('expo-location.ts') },
+      { find: 'expo-image-picker', replacement: mock('expo-image-picker.ts') },
+      { find: 'expo-notifications', replacement: mock('expo-notifications.ts') },
       {
         find: '@react-native-async-storage/async-storage',
         replacement: mock('async-storage.ts')
