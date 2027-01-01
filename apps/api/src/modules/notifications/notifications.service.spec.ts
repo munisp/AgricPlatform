@@ -1,11 +1,18 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createInMemoryDeliveryLogRepository } from '../../database/repositories/delivery-log.repository.js';
 import { createInMemoryNotificationPreferenceRepository } from '../../database/repositories/notification-preference.repository.js';
 import { InMemoryNotificationRepository } from '../../database/repositories/notification.repository.js';
 import { createInMemoryOutboxRepository } from '../../database/repositories/outbox.repository.js';
+import { createInMemoryPushDeviceRepository } from '../../database/repositories/push-device.repository.js';
 import { DomainEventsService } from '../../core/domain-events.service.js';
 import { IntegrationsService } from '../integrations/integrations.service.js';
 import { NotificationsService } from './notifications.service.js';
+import {
+  createExpoPushDriver,
+  EXPO_PUSH_API_URL,
+  type ExpoPushDriver
+} from './push.driver.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -158,5 +165,187 @@ describe('NotificationsService persistence stamps (GAP-M17)', () => {
     const read = await service.markRead(message.id);
     expect(read.status).toBe('read');
     expect(read.readAt).toBeTruthy();
+  });
+});
+
+describe('NotificationsService push devices (wave AG6)', () => {
+  function buildPush(driver: ExpoPushDriver, withRegistry = true) {
+    const deliveryLog = createInMemoryDeliveryLogRepository();
+    const messages = new InMemoryNotificationRepository([], deliveryLog);
+    const events = new DomainEventsService(createInMemoryOutboxRepository());
+    const pushDevices = createInMemoryPushDeviceRepository();
+    const service = new NotificationsService(
+      events,
+      new IntegrationsService(),
+      messages,
+      createInMemoryNotificationPreferenceRepository(),
+      deliveryLog,
+      undefined,
+      withRegistry ? pushDevices : undefined,
+      driver
+    );
+    return { service, messages, deliveryLog, pushDevices };
+  }
+
+  const stubDriver = (): ExpoPushDriver => createExpoPushDriver({});
+
+  it('registerPushDevice upserts on (userId, pushToken) — reinstalls never duplicate', async () => {
+    const { service } = buildPush(stubDriver());
+    await service.registerPushDevice('user-aisha', {
+      platform: 'android',
+      pushToken: 'ExponentPushToken[aaa]',
+      appVersion: '1.0.0'
+    });
+    await service.registerPushDevice('user-aisha', {
+      platform: 'android',
+      pushToken: 'ExponentPushToken[aaa]',
+      appVersion: '1.1.0'
+    });
+    const devices = await service.listPushDevices('user-aisha');
+    expect(devices).toHaveLength(1);
+    expect(devices[0].appVersion).toBe('1.1.0');
+    // A distinct token for the same user is a second device.
+    await service.registerPushDevice('user-aisha', {
+      platform: 'ios',
+      pushToken: 'ExponentPushToken[bbb]'
+    });
+    expect(await service.listPushDevices('user-aisha')).toHaveLength(2);
+  });
+
+  it('unregisterPushDevice removes exactly the matching token', async () => {
+    const { service } = buildPush(stubDriver());
+    await service.registerPushDevice('user-aisha', {
+      platform: 'android',
+      pushToken: 'ExponentPushToken[aaa]'
+    });
+    const gone = await service.unregisterPushDevice('user-aisha', 'ExponentPushToken[aaa]');
+    expect(gone.removed).toBe(true);
+    expect(await service.listPushDevices('user-aisha')).toHaveLength(0);
+    const again = await service.unregisterPushDevice('user-aisha', 'ExponentPushToken[aaa]');
+    expect(again.removed).toBe(false);
+  });
+
+  it('push endpoints fail closed when the registry is unwired', async () => {
+    const { service } = buildPush(stubDriver(), false);
+    await expect(
+      service.registerPushDevice('user-aisha', {
+        platform: 'android',
+        pushToken: 'ExponentPushToken[aaa]'
+      })
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(service.listPushDevices('user-aisha')).rejects.toBeInstanceOf(
+      ServiceUnavailableException
+    );
+  });
+
+  it('stub driver: push to a registered device is honestly NOT sent and retried', async () => {
+    const { service, deliveryLog } = buildPush(stubDriver());
+    await service.registerPushDevice('user-aisha', {
+      platform: 'android',
+      pushToken: 'ExponentPushToken[aaa]'
+    });
+    const message = await service.send({
+      userId: 'user-aisha',
+      channel: 'push',
+      title: 'Rain alert',
+      body: 'Rain expected tomorrow'
+    });
+    expect(message.status).toBe('failed');
+    expect(message.sentAt).toBeUndefined();
+    const entries = await deliveryLog.list({ notificationId: message.id });
+    expect(entries).toHaveLength(1);
+    expect(entries[0].result.delivered).toBe(false);
+    expect(entries[0].result.driver).toBe('stub');
+    expect(entries[0].result.note).toBe('stub');
+    expect(entries[0].nextRetryAt).toBeTruthy();
+  });
+
+  it('no registered devices: honest no_devices failure, provider never called', async () => {
+    const sendSpy = vi.fn().mockResolvedValue({ delivered: true });
+    const driver: ExpoPushDriver = { mode: 'stub', send: sendSpy };
+    const { service, deliveryLog } = buildPush(driver);
+    const message = await service.send({
+      userId: 'user-aisha',
+      channel: 'push',
+      title: 'Rain alert',
+      body: 'Rain expected tomorrow'
+    });
+    expect(message.status).toBe('failed');
+    expect(sendSpy).not.toHaveBeenCalled();
+    const entries = await deliveryLog.list({ notificationId: message.id });
+    expect(entries[0].result.note).toBe('no_devices');
+  });
+
+  it('live driver: fans out to every registered device and marks sent on ok tickets', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ data: [{ status: 'ok' }, { status: 'ok' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const driver = createExpoPushDriver({
+      EXPO_PUSH_DRIVER: 'live',
+      EXPO_PUSH_ACCESS_TOKEN: 'expo-token'
+    } as NodeJS.ProcessEnv);
+    const { service } = buildPush(driver);
+    await service.registerPushDevice('user-aisha', {
+      platform: 'android',
+      pushToken: 'ExponentPushToken[aaa]'
+    });
+    await service.registerPushDevice('user-aisha', {
+      platform: 'ios',
+      pushToken: 'ExponentPushToken[bbb]'
+    });
+    const message = await service.send({
+      userId: 'user-aisha',
+      channel: 'push',
+      title: 'Rain alert',
+      body: 'Rain expected tomorrow'
+    });
+    expect(message.status).toBe('sent');
+    expect(message.sentAt).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(EXPO_PUSH_API_URL);
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer expo-token');
+    const payload = JSON.parse(String(init.body)) as Array<{ to: string }>;
+    expect(payload.map((entry) => entry.to).sort()).toEqual([
+      'ExponentPushToken[aaa]',
+      'ExponentPushToken[bbb]'
+    ]);
+  });
+
+  it('live driver: an error ticket is NOT a delivery (honest failure, retry scheduled)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        data: [{ status: 'ok' }, { status: 'error', message: 'DeviceNotRegistered' }]
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const driver = createExpoPushDriver({
+      EXPO_PUSH_DRIVER: 'live',
+      EXPO_PUSH_ACCESS_TOKEN: 'expo-token'
+    } as NodeJS.ProcessEnv);
+    const { service, deliveryLog } = buildPush(driver);
+    await service.registerPushDevice('user-aisha', {
+      platform: 'android',
+      pushToken: 'ExponentPushToken[aaa]'
+    });
+    const message = await service.send({
+      userId: 'user-aisha',
+      channel: 'push',
+      title: 'Rain alert',
+      body: 'Rain expected tomorrow'
+    });
+    expect(message.status).toBe('failed');
+    expect(message.sentAt).toBeUndefined();
+    const entries = await deliveryLog.list({ notificationId: message.id });
+    expect(entries[0].result.note).toBe('ticket:DeviceNotRegistered');
+    expect(entries[0].nextRetryAt).toBeTruthy();
+  });
+
+  it('live driver: production boot without access token fails closed at config time', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(() => createExpoPushDriver({ EXPO_PUSH_DRIVER: 'live' } as NodeJS.ProcessEnv)).toThrow(
+      /EXPO_PUSH_ACCESS_TOKEN/
+    );
   });
 });
