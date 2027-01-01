@@ -739,6 +739,7 @@ export class PgVslaLoanRepository implements VslaLoanRepository {
           record.cycleId,
           record.memberId,
           record.principalKobo,
+          record.interestRateBps,
           record.totalDueKobo,
           record.repaidKobo,
           record.status,
