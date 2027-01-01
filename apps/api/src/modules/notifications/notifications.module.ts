@@ -11,6 +11,7 @@ import { NotificationsStreamController } from './notifications-stream.controller
 import { NotificationsController } from './notifications.controller.js';
 import { NotificationsService } from './notifications.service.js';
 import { OrderStatusNotificationsListener } from './order-status-notifications.listener.js';
+import { createExpoPushDriver, EXPO_PUSH_TOKEN } from './push.driver.js';
 
 @Module({
   imports: [
@@ -29,6 +30,9 @@ import { OrderStatusNotificationsListener } from './order-status-notifications.l
     NotificationsService,
     InboundConversationsService,
     DeliveryRetryService,
+    // Wave AG6: Expo push driver port (stub default — fail-closed; live
+    // env-gated on EXPO_PUSH_DRIVER=live + EXPO_PUSH_ACCESS_TOKEN).
+    { provide: EXPO_PUSH_TOKEN, useFactory: () => createExpoPushDriver(process.env) },
     // GAP-H05: first real end-to-end consumer on the default event path —
     // notifies the buyer on delivery-critical order transitions.
     OrderStatusNotificationsListener
