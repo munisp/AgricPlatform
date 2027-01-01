@@ -7,6 +7,7 @@ import { en } from './dictionaries/en';
 import { ha } from './dictionaries/ha';
 import { yo } from './dictionaries/yo';
 import { ig } from './dictionaries/ig';
+import { pcm } from './dictionaries/pcm';
 import type { Dictionary } from './dictionaries/en';
 import type { DeepPartial, DotKeys } from './types';
 
@@ -20,14 +21,15 @@ export type TranslationKey = DotKeys<Dictionary>;
  */
 const LOCALE_KEY = 'agric.locale';
 
-const dictionaries: Record<LanguageCode, DeepPartial<Dictionary>> = { en, ha, yo, ig };
+const dictionaries: Record<LanguageCode, DeepPartial<Dictionary>> = { en, ha, yo, ig, pcm };
 
 /** BCP-47 tag for <html lang> — 'en' keeps the SSR'd 'en-NG'. */
 const HTML_LANG: Record<LanguageCode, string> = {
   en: 'en-NG',
   ha: 'ha',
   yo: 'yo',
-  ig: 'ig'
+  ig: 'ig',
+  pcm: 'pcm'
 };
 
 function lookup(source: unknown, path: string[]): string | undefined {
@@ -54,7 +56,7 @@ function interpolate(template: string, vars?: Record<string, string | number>): 
 function readStoredLocale(): LanguageCode {
   try {
     const raw = window.localStorage.getItem(LOCALE_KEY);
-    if (raw === 'en' || raw === 'ha' || raw === 'yo' || raw === 'ig') return raw;
+    if (raw === 'en' || raw === 'ha' || raw === 'yo' || raw === 'ig' || raw === 'pcm') return raw;
   } catch {
     // Storage unavailable — default locale.
   }
