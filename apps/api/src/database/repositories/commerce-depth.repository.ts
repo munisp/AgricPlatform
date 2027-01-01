@@ -16,7 +16,9 @@ import type {
   SellerRating
 } from '@agric-platform/shared';
 import type { AsyncRepository } from '../../common/async-repository.js';
+import type { DomainEvent } from '../../core/domain-events.service.js';
 import { InMemoryRepository } from '../../common/in-memory.repository.js';
+import type { PlaceOrderPromotionInput } from './order.repository.js';
 
 /**
  * Wave M commerce-depth repository ports + in-memory implementations. The
@@ -52,9 +54,20 @@ export interface ListingVariantRepository
  * in-memory implementation does not need it: its decrementStock is a
  * synchronous check-and-set, so the decrement→insert sequence cannot
  * interleave. Services detect this capability structurally.
+ *
+ * Wave AG5: optional `promotions` (guarded usage increments + redemption
+ * rows) and `outboxEvent` commit inside the same transaction, closing the
+ * promo-loss and event-loss windows on the variant path too.
  */
 export interface AtomicVariantCheckoutRepository {
-  placeVariantOrder(order: Order, extension: OrderExtension): Promise<Order>;
+  placeVariantOrder(
+    order: Order,
+    extension: OrderExtension,
+    options?: {
+      promotions?: readonly PlaceOrderPromotionInput[];
+      outboxEvent?: DomainEvent;
+    }
+  ): Promise<Order>;
 }
 
 export function listingVariantMatcher(
