@@ -1105,8 +1105,16 @@ export class VslaCarbonService {
       plan = await this.shareOutPlan.find({ cycleId });
     }
 
+    // On replay, recover the defaulted-loan set from the loans themselves.
+    // Computed before the payout loop so the cycle-closed event (carried by
+    // the final payout row's transaction, wave AG5) can include it.
+    const reportedDefaulted = replayed
+      ? (await this.loans.find({ groupId: cycle.groupId, cycleId, status: 'DEFAULTED' })).map(
+          (loan) => loan.id
+        )
+      : defaultedLoanIds;
     const records: VslaShareOutRecord[] = [];
-    for (const planned of plan) {
+    for (const [index, planned] of plan.entries()) {
       const existing = (await this.shareOuts.find({ cycleId, memberId: planned.memberId }))[0];
       if (existing) {
         records.push(existing);
@@ -1178,20 +1186,54 @@ export class VslaCarbonService {
         );
         entryId = entry.id;
       }
-      try {
-        records.push(
-          await this.shareOuts.create({
-            id: newId('vslashareout'),
+      const payoutRecord: VslaShareOutRecord = {
+        id: newId('vslashareout'),
+        cycleId,
+        memberId: planned.memberId,
+        shareKobo: cashShareKobo,
+        contributedKobo: planned.contributedKobo,
+        residualKobo: planned.residualKobo,
+        arrearsWithheldKobo: arrearsRecoveredKobo,
+        ledgerEntryId: entryId,
+        createdAt: new Date().toISOString()
+      };
+      if (index === plan.length - 1) {
+        // Wave AG5: the final payout row carries the cycle-closed event in
+        // the SAME transaction (pg). The event can neither be lost after
+        // the payouts commit nor duplicated by a crash-resume — a replay
+        // adopts the existing row and emits nothing (the committed event
+        // row is delivered by the outbox sweeper).
+        const distributableKobo =
+          records.reduce((sum, record) => sum + record.shareKobo, 0) +
+          cashShareKobo +
+          records.reduce((sum, record) => sum + (record.arrearsWithheldKobo ?? 0), 0) +
+          arrearsRecoveredKobo;
+        const event = this.events.build(
+          'vslacarbon.cycle.closed',
+          {
+            groupId: cycle.groupId,
             cycleId,
-            memberId: planned.memberId,
-            shareKobo: cashShareKobo,
-            contributedKobo: planned.contributedKobo,
-            residualKobo: planned.residualKobo,
-            arrearsWithheldKobo: arrearsRecoveredKobo,
-            ledgerEntryId: entryId,
-            createdAt: new Date().toISOString()
-          })
+            distributableKobo,
+            defaultedLoanIds: reportedDefaulted,
+            arrearsRecoveredKobo:
+              records.reduce((sum, record) => sum + (record.arrearsWithheldKobo ?? 0), 0) +
+              arrearsRecoveredKobo
+          },
+          actor.id
         );
+        const outcome = await this.shareOuts.createIfAbsent(payoutRecord, event);
+        records.push(outcome.record);
+        if (outcome.inserted) {
+          if (this.shareOuts.transactionalOutbox) {
+            this.events.emit(event);
+          } else {
+            await this.events.persist(event);
+          }
+        }
+        continue;
+      }
+      try {
+        records.push(await this.shareOuts.create(payoutRecord));
       } catch (error) {
         if (error instanceof ConflictException) {
           // Concurrent close already recorded this member — reuse their row.
@@ -1213,23 +1255,22 @@ export class VslaCarbonService {
       (sum, record) => sum + (record.arrearsWithheldKobo ?? 0),
       0
     );
-    // On replay, recover the defaulted-loan set from the loans themselves.
-    const reportedDefaulted = replayed
-      ? (await this.loans.find({ groupId: cycle.groupId, cycleId, status: 'DEFAULTED' })).map(
-          (loan) => loan.id
-        )
-      : defaultedLoanIds;
-    await this.events.publish(
-      'vslacarbon.cycle.closed',
-      {
-        groupId: cycle.groupId,
-        cycleId,
-        distributableKobo: reportedDistributable,
-        defaultedLoanIds: reportedDefaulted,
-        arrearsRecoveredKobo
-      },
-      actor.id
-    );
+    if (plan.length === 0) {
+      // Edge: a cycle with no members has no payout row to carry the event
+      // (wave AG5) — publish directly. No money moved, so there is no
+      // dual-write window to close.
+      await this.events.publish(
+        'vslacarbon.cycle.closed',
+        {
+          groupId: cycle.groupId,
+          cycleId,
+          distributableKobo: reportedDistributable,
+          defaultedLoanIds: reportedDefaulted,
+          arrearsRecoveredKobo
+        },
+        actor.id
+      );
+    }
     return {
       cycleId,
       groupId: cycle.groupId,
