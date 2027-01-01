@@ -342,9 +342,22 @@ export class MarketplaceService {
       payloadHash,
       createdAt: new Date().toISOString()
     };
+    // Wave AG5: the placement event commits in the SAME transaction as the
+    // stock decrement + order insert on pg (transactional outbox) — a crash
+    // can no longer lose marketplace.order.placed after the order commits.
+    const event = this.events.build(
+      'marketplace.order.placed',
+      {
+        orderId: order.id,
+        listingId,
+        totalNaira,
+        escrowRequired: order.escrowRequired
+      },
+      buyerId
+    );
     let created: Order;
     try {
-      created = await this.orders.placeOrder(order);
+      created = await this.orders.placeOrder(order, event);
     } catch (error) {
       if (
         order.idempotencyKey &&
@@ -370,11 +383,11 @@ export class MarketplaceService {
       throw error;
     }
     this.metrics?.orderCreated(created.escrowRequired);
-    await this.events.publish(
-      'marketplace.order.placed',
-      { orderId: created.id, listingId, totalNaira, escrowRequired: created.escrowRequired },
-      buyerId
-    );
+    if (this.orders.transactionalOutbox) {
+      this.events.emit(event);
+    } else {
+      await this.events.persist(event);
+    }
     return created;
   }
 
