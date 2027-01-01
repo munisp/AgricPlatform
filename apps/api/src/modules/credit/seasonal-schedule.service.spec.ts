@@ -117,7 +117,9 @@ function makeService(options: {
   const repayments = options.repayments ?? createInMemoryCreditRepaymentRepository();
   const plots = options.plots ?? createInMemoryFarmPlotRepository();
   const plantings = options.plantings ?? createInMemoryCropPlantingRepository();
-  const seasonal = options.seasonal ?? createInMemorySeasonalScheduleRepository();
+  // Wave AG5: the seasonal repo shares the repayment store so the atomic
+  // accept+calendar-swap guards against the same rows.
+  const seasonal = options.seasonal ?? createInMemorySeasonalScheduleRepository([], repayments);
   const service = new SeasonalScheduleService(
     events,
     loans,
@@ -292,6 +294,43 @@ describe('SeasonalScheduleService.accept', () => {
     );
     expect(stored.every((entry) => entry.status === 'pending')).toBe(true);
     expect(seasonalScheduleTotalKobo(preview.installments)).toBe(EXPECTED_TOTAL);
+  });
+
+  it('never erases a recorded payment: accept fails closed, schedule and calendar untouched', async () => {
+    const { service, repayments, seasonal } = await seedApprovedLoan();
+    const preview = await service.preview('cloan-approved', { plotId: 'plot-1' }, lender);
+    // The C-grade race (wave AG5): a payment is recorded before the officer
+    // accepts. The swap must refuse and mutate NOTHING — the paid row is
+    // never deleted and the schedule never leaves 'previewed'.
+    await repayments.update('crp-equal-1', {
+      status: 'paid',
+      paidAt: new Date().toISOString()
+    });
+    await expect(service.accept('cloan-approved', preview.id, lender)).rejects.toThrowError(
+      /SEASONAL_REPAYMENTS_RECORDED/
+    );
+    expect((await seasonal.getById(preview.id)).status).toBe('previewed');
+    const stored = await repayments.find({ loanId: 'cloan-approved' });
+    expect(stored).toHaveLength(6);
+    expect(stored.find((entry) => entry.id === 'crp-equal-1')?.status).toBe('paid');
+  });
+
+  it('repository swap is atomic: a non-pending row aborts with nothing mutated', async () => {
+    const { service, repayments, seasonal } = await seedApprovedLoan();
+    const preview = await service.preview('cloan-approved', { plotId: 'plot-1' }, lender);
+    // Exercises the repository-level guard directly (the row that appears
+    // between the service's read-time check and the swap on the live path).
+    await repayments.update('crp-equal-2', { status: 'paid' });
+    await expect(
+      seasonal.acceptWithRepaymentSwap({
+        scheduleId: preview.id,
+        loanId: 'cloan-approved',
+        acceptedAt: new Date().toISOString(),
+        repayments: []
+      })
+    ).rejects.toThrowError(/SEASONAL_REPAYMENTS_RECORDED/);
+    expect((await seasonal.getById(preview.id)).status).toBe('previewed');
+    expect(await repayments.find({ loanId: 'cloan-approved' })).toHaveLength(6);
   });
 
   it('emits credit.seasonal_schedule.accepted through the outbox', async () => {
