@@ -8,7 +8,8 @@ import {
   Optional,
   ServiceUnavailableException
 } from '@nestjs/common';
-import type { EscrowPayout, EscrowRecord, EscrowStatus, PaymentProviderPort, User } from '@agric-platform/shared';
+import { randomUUID } from 'node:crypto';
+import type { EscrowPayout, EscrowRecord, EscrowStatus, LedgerJournalEntry, PaymentProviderPort, User } from '@agric-platform/shared';
 import { newId } from '../../common/async-repository.js';
 import { isProduction } from '../../common/auth/auth.config.js';
 import { TelemetryService } from '../../common/telemetry/telemetry.service.js';
@@ -19,7 +20,10 @@ import {
   ESCROW_REPOSITORY,
   ORDER_REPOSITORY
 } from '../../database/persistence.tokens.js';
-import type { EscrowRepository } from '../../database/repositories/escrow.repository.js';
+import type {
+  AtomicEscrowCompletionRepository,
+  EscrowRepository
+} from '../../database/repositories/escrow.repository.js';
 import type { OrderRepository } from '../../database/repositories/order.repository.js';
 import {
   claimPayoutAttempt,
@@ -1225,6 +1229,53 @@ export class EscrowService {
             `escrow ${record.id}; the escrow is '${pending}' and the transition must be retried`
         );
       }
+    }
+    const atomicCompletion = this.escrows as EscrowRepository &
+      Partial<AtomicEscrowCompletionRepository>;
+    if (moneyOut && this.ledger && typeof atomicCompletion.completeWithLedgerLeg === 'function') {
+      // Wave AG5 (funds atomicity): terminal status + settlement ledger leg
+      // + outbox event in ONE transaction — the legacy window (terminal
+      // escrow committed, leg lost to a crash) is gone. On any failure the
+      // escrow stays in its pending state and the transition is retried;
+      // the leg's idempotency key can never double-post because the CAS
+      // fails first once the status moved.
+      const legInput = escrowLegPostingInput(
+        current,
+        status === 'released' ? 'released' : 'refunded'
+      );
+      await this.ledger.ensureAccount({ code: ESCROW_PROVIDER_FLOAT_ACCOUNT, type: 'asset' });
+      await this.ledger.ensureAccount({ code: ESCROW_HOLDS_LIABILITY_ACCOUNT, type: 'liability' });
+      const entry: LedgerJournalEntry = {
+        id: randomUUID(),
+        idempotencyKey: legInput.idempotencyKey,
+        referenceType: legInput.referenceType,
+        referenceId: legInput.referenceId,
+        description: legInput.description,
+        postedAt: new Date().toISOString(),
+        postings: legInput.postings
+      };
+      const event = this.events.build(
+        'marketplace.escrow.status_changed',
+        { escrowId: current.id, orderId: current.orderId, from: current.status, to: status },
+        actorId
+      );
+      const completed = await atomicCompletion.completeWithLedgerLeg({
+        id: current.id,
+        status: status as 'released' | 'refunded',
+        expectedStatus: current.status,
+        resolvedAt: new Date().toISOString(),
+        entry,
+        event
+      });
+      this.events.emit(event);
+      await this.audit?.record({
+        actorId,
+        action: `marketplace.escrow.${status}`,
+        entityType: 'escrow_record',
+        entityId: completed.id,
+        metadata: { orderId: completed.orderId, from: current.status, to: status, amountKobo: completed.amountKobo }
+      });
+      return completed;
     }
     const persisted = await this.persistTransition(current, status, actorId);
     if (moneyOut) {
