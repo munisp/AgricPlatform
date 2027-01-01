@@ -574,16 +574,25 @@ export class AgentBankingService {
       },
       actorId
     );
-    const updated = await this.topups.updateExpected(
-      id,
-      { status: 'SETTLED', settledAt: new Date().toISOString(), ledgerEntryId: entry.id },
-      { status: 'APPROVED' }
-    );
-    await this.events.publish(
+    // Wave AG5: the settle CAS and its event commit in one transaction on
+    // pg — a crash can no longer lose agentbank.topup.settled after the
+    // status flips.
+    const event = this.events.build(
       'agentbank.topup.settled',
       { topUpId: id, agentId: agent.id, amountKobo: topup.amountKobo, ledgerEntryId: entry.id },
       actorId
     );
+    const updated = await this.topups.updateExpected(
+      id,
+      { status: 'SETTLED', settledAt: new Date().toISOString(), ledgerEntryId: entry.id },
+      { status: 'APPROVED' },
+      event
+    );
+    if (this.topups.transactionalOutbox) {
+      this.events.emit(event);
+    } else {
+      await this.events.persist(event);
+    }
     return updated;
   }
 
