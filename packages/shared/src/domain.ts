@@ -48,7 +48,7 @@ export const SELF_REGISTRATION_ROLES = [
   'supplier'
 ] as const satisfies readonly UserRole[];
 
-export const LANGUAGE_CODES = ['en', 'ha', 'yo', 'ig'] as const;
+export const LANGUAGE_CODES = ['en', 'ha', 'yo', 'ig', 'pcm'] as const;
 export type LanguageCode = (typeof LANGUAGE_CODES)[number];
 
 export const KYC_TIERS = ['tier_0', 'tier_1', 'tier_2', 'tier_3'] as const;
