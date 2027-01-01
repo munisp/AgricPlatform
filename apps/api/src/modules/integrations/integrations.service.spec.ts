@@ -353,3 +353,108 @@ describe('IntegrationsService webhook crash recovery (audit C2)', () => {
     expect((await store.listUnprocessed()).length).toBe(1);
   });
 });
+
+describe('IntegrationsService WhatsApp wave AG8 (opt-out gate, interactive, media)', () => {
+  const listInput = {
+    to: '+2348000000001',
+    bodyText: 'Menu',
+    buttonLabel: 'Options',
+    sectionTitle: 'Main menu',
+    rows: [{ id: '1', title: 'Sell produce' }]
+  };
+
+  it('gates proactive WhatsApp sends for opted-out phones (Meta policy)', async () => {
+    const kv = new InMemoryKeyValueStore();
+    await kv.set('wa:optout:+2348000000001', '1');
+    const service = new IntegrationsService(kv);
+    const result = await service.deliverMessage('whatsapp', { to: '+2348000000001', text: 'promo' });
+    expect(result.delivered).toBe(false);
+    expect(result.note).toContain('opted out');
+  });
+
+  it('matches the opt-out flag across the raw and +-prefixed phone variants', async () => {
+    const kv = new InMemoryKeyValueStore();
+    await kv.set('wa:optout:2348000000001', '1');
+    const service = new IntegrationsService(kv);
+    const result = await service.deliverMessage('whatsapp', { to: '+2348000000001', text: 'promo' });
+    expect(result.delivered).toBe(false);
+    expect(result.note).toContain('opted out');
+  });
+
+  it('lets inbound session replies through the opt-out gate', async () => {
+    const kv = new InMemoryKeyValueStore();
+    await kv.set('wa:optout:+2348000000001', '1');
+    const service = new IntegrationsService(kv);
+    const result = await service.deliverMessage('whatsapp', {
+      to: '+2348000000001',
+      text: 'session reply',
+      sessionReply: true
+    });
+    // Not gated — the (stub) delivery path runs normally.
+    expect(result.note).toContain('Simulated');
+  });
+
+  it('does not gate other channels or un-flagged phones', async () => {
+    const kv = new InMemoryKeyValueStore();
+    await kv.set('wa:optout:+2348000000001', '1');
+    const service = new IntegrationsService(kv);
+    const sms = await service.deliverMessage('sms', { to: '+2348000000001', text: 'hi' });
+    expect(sms.note).toContain('Simulated');
+    const other = await service.deliverMessage('whatsapp', { to: '+2348000000002', text: 'hi' });
+    expect(other.note).toContain('Simulated');
+  });
+
+  it('deliverWhatsAppInteractive honestly reports not-sent on the stub driver', async () => {
+    const service = new IntegrationsService();
+    expect(service.whatsAppInteractiveAvailable()).toBe(false);
+    const result = await service.deliverWhatsAppInteractive(listInput);
+    expect(result.delivered).toBe(false);
+    expect(result.note).toContain('interactive lists require the live 360dialog driver');
+  });
+
+  it('delivers interactive lists through the live driver', async () => {
+    vi.stubEnv('WHATSAPP_DRIVER', 'production');
+    vi.stubEnv('WHATSAPP_360DIALOG_API_KEY', 'd360-key');
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ messages: [{ id: 'wamid.9' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new IntegrationsService(new InMemoryKeyValueStore());
+    expect(service.whatsAppInteractiveAvailable()).toBe(true);
+    const result = await service.deliverWhatsAppInteractive(listInput);
+    expect(result).toMatchObject({ delivered: true, providerRef: 'wamid.9' });
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string).interactive.type).toBe('list');
+  });
+
+  it('suppresses interactive lists to opted-out phones even when live', async () => {
+    vi.stubEnv('WHATSAPP_DRIVER', 'production');
+    vi.stubEnv('WHATSAPP_360DIALOG_API_KEY', 'd360-key');
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ messages: [{ id: 'wamid.x' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const kv = new InMemoryKeyValueStore();
+    await kv.set('wa:optout:+2348000000001', '1');
+    const service = new IntegrationsService(kv);
+    const result = await service.deliverWhatsAppInteractive(listInput);
+    expect(result.delivered).toBe(false);
+    expect(result.note).toContain('opted out');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('downloadWhatsAppMedia fails closed on the stub driver', async () => {
+    const service = new IntegrationsService();
+    await expect(service.downloadWhatsAppMedia('media-1')).rejects.toThrow(ProviderConfigError);
+  });
+
+  it('downloadWhatsAppMedia returns base64 through the live driver', async () => {
+    vi.stubEnv('WHATSAPP_DRIVER', 'production');
+    vi.stubEnv('WHATSAPP_360DIALOG_API_KEY', 'd360-key');
+    const bytes = new TextEncoder().encode('leaf-bytes');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ url: 'https://lookaside.fbsbx.com/whatsapp/media-1' }))
+      .mockResolvedValueOnce(new Response(bytes, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new IntegrationsService();
+    const base64 = await service.downloadWhatsAppMedia('media-1');
+    expect(Buffer.from(base64, 'base64').toString()).toBe('leaf-bytes');
+  });
+});
