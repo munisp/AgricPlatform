@@ -3,19 +3,23 @@ import {
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
   Optional,
   ServiceUnavailableException,
   UnauthorizedException
 } from '@nestjs/common';
+import type { User } from '@agric-platform/shared';
 import { missingAtCallbackConfig } from '../../common/auth/at-callback.utils.js';
 import { isProduction } from '../../common/auth/auth.config.js';
 import {
   COMMODITY_PRICE_REPOSITORY,
   KEY_VALUE_STORE,
+  PIN_PROFILE_REPOSITORY,
   USSD_SESSION_REPOSITORY
 } from '../../database/persistence.tokens.js';
 import type { KeyValueStore } from '../../redis/key-value-store.js';
 import type { CommodityPriceRepository } from '../../database/repositories/commodity-price.repository.js';
+import type { PinProfileRepository } from '../../database/repositories/pin-profile.repository.js';
 import type {
   UssdSessionRecord,
   UssdSessionRepository
@@ -30,11 +34,21 @@ import { PRICE_WIRE_FLAG, PriceWireService } from '../advisory/price-wire.servic
 import { LearningService } from '../learning/learning.service.js';
 import { OpportunitiesService } from '../opportunities/opportunities.service.js';
 import { UsersService } from '../users/users.service.js';
+import { hashSharedDevicePin } from '../auth/pin-session.service.js';
+import { farmerWalletAccountCode } from '../agent-banking/agent-banking.service.js';
+import { CreditService } from '../credit/credit.service.js';
+import { CreditSavingsService } from '../credit/savings.service.js';
+import { FarmsService } from '../farms/farms.service.js';
+import { LedgerService } from '../finance/ledger.service.js';
+import { HarvestPlannerService } from '../harvest-planner/harvest-planner.service.js';
+import { InputVouchersService } from '../input-vouchers/input-vouchers.service.js';
 import {
   handleUssdTurn,
   initialUssdState,
+  USSD_PIN_MENUS,
   type UssdMenuData,
-  type UssdSessionState
+  type UssdSessionState,
+  type UssdTurn
 } from './menu-engine.js';
 
 /** Africa's Talking inactivity window for one USSD session. */
@@ -48,6 +62,20 @@ export const USSD_SWEEP_INTERVAL_MS = 60_000;
  */
 export const USSD_REGISTER_MAX_PER_WINDOW = 5;
 export const USSD_REGISTER_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * My-money menu (wave AG6): DB-backed rollout flag (default OFF — unknown
+ * flags evaluate false), shared-device PIN policy, and the device-token
+ * namespace for USSD PIN profiles (one profile per phone line per user).
+ */
+export const USSD_MONEY_MENU_FLAG = 'ussd-money-menu';
+export const USSD_PIN_MAX_ATTEMPTS = 3;
+export const USSD_PIN_LOCK_MS = 10 * 60 * 1000;
+const PIN_MASK = '•';
+
+function ussdDeviceToken(phone: string): string {
+  return `ussd:${phone}`;
+}
 
 const USSD_PROVIDER = 'africastalking-ussd';
 
@@ -95,9 +123,15 @@ export interface UssdCallbackInput {
 /** Engine state plus the replay cache persisted in channels.ussd_sessions.state. */
 interface StoredUssdState {
   engine: UssdSessionState;
-  /** Last processed cumulative text; replays return lastResponse verbatim. */
+  /**
+   * Last processed cumulative text; replays return lastResponse verbatim.
+   * Segments consumed by a PIN menu are stored MASKED (wave AG6) — raw PIN
+   * digits never sit in the session row.
+   */
   lastText?: string;
   lastResponse?: string;
+  /** Segment indexes in `lastText` that were PIN entries (masked at rest). */
+  maskedSegments?: number[];
 }
 
 /**
@@ -131,7 +165,22 @@ export class UssdService {
     // OB-09: shared counter store for the registration rate limit — Redis in
     // production (RedisModule is @Global, so this is always wired in the
     // app), in-memory only in bare unit-test constructions.
-    @Optional() @Inject(KEY_VALUE_STORE) private readonly kv?: KeyValueStore
+    @Optional() @Inject(KEY_VALUE_STORE) private readonly kv?: KeyValueStore,
+    // Wave AG6 (My-money menu): read-only money sources + the shared-device
+    // PIN store. Optional so bare service constructions in pre-existing unit
+    // tests keep working; when unwired the menu answers "unavailable"
+    // honestly.
+    @Optional() private readonly ledger?: LedgerService,
+    @Optional() private readonly credit?: CreditService,
+    @Optional() private readonly savings?: CreditSavingsService,
+    @Optional() private readonly vouchers?: InputVouchersService,
+    @Optional() @Inject(PIN_PROFILE_REPOSITORY) private readonly pinProfiles?: PinProfileRepository,
+    // Wave AG6 (innovation I5): harvest-window pull path — active plantings
+    // + FAO-56 maturity windows. Optional so bare service constructions in
+    // pre-existing unit tests keep working; when unwired the menu answers
+    // "unavailable" honestly.
+    @Optional() private readonly farms?: FarmsService,
+    @Optional() private readonly harvestPlanner?: HarvestPlannerService
   ) {
     this.driverConfig = resolveUssdDriver(env);
     // Fail closed at boot in production: a live/sandbox USSD driver without
@@ -195,9 +244,19 @@ export class UssdService {
 
     const liveExisting =
       existing && existing.expiresAt > new Date(now).toISOString() ? existing : undefined;
+    const segments = text === '' ? [] : text.split('*');
+    /** Applies the stored PIN mask to the incoming cumulative text. */
+    const maskSegments = (masked: number[] | undefined): string =>
+      masked && masked.length > 0
+        ? segments.map((seg, index) => (masked.includes(index) ? PIN_MASK : seg)).join('*')
+        : text;
     if (liveExisting) {
       const storedState = liveExisting.state as unknown as StoredUssdState;
-      if (storedState.lastText === text && storedState.lastResponse !== undefined) {
+      // Replay + ordering checks run on the MASKED form (wave AG6): stored
+      // lastText has PIN segments masked, so the incoming text is masked the
+      // same way before comparison. The engine still sees the real segment.
+      const maskedText = maskSegments(storedState.maskedSegments);
+      if (storedState.lastText === maskedText && storedState.lastResponse !== undefined) {
         return storedState.lastResponse;
       }
       // Cumulative-text ordering (V-66): AT sends the full `*`-joined input
@@ -207,9 +266,10 @@ export class UssdService {
       // feeding the last segment to the wrong menu state.
       const lastText = storedState.lastText ?? '';
       const lastSegments = lastText === '' ? 0 : lastText.split('*').length;
-      const newSegments = text === '' ? 0 : text.split('*').length;
+      const newSegments = segments.length;
       const extendsByOne =
-        newSegments === lastSegments + 1 && (lastText === '' || text.startsWith(`${lastText}*`));
+        newSegments === lastSegments + 1 &&
+        (lastText === '' || maskedText.startsWith(`${lastText}*`));
       if (!extendsByOne) {
         return 'END Session out of sync. Please hang up and dial again.';
       }
@@ -221,26 +281,72 @@ export class UssdService {
 
     const stored = liveExisting ? (liveExisting.state as unknown as StoredUssdState) : undefined;
     const engineState = stored?.engine ?? initialUssdState();
-    const segment = text.split('*').pop() ?? '';
+    const segment = segments.length > 0 ? segments[segments.length - 1] : '';
 
+    const money = await this.moneyData(input.phoneNumber, engineState, segment);
     const data = await this.menuData(input.phoneNumber);
+    if (money) {
+      data.money = money;
+    }
+    const harvest = await this.harvestData(input.phoneNumber, engineState);
+    if (harvest) {
+      data.harvest = harvest;
+    }
     const turn = handleUssdTurn(engineState, segment, data);
     let response = turn.response;
 
-    if (turn.effect) {
-      response = await this.executeEffect(turn.effect, input.phoneNumber, turn.response);
+    // Wave AG6: swap the one-hop raw PIN draft for its salted hash BEFORE
+    // anything is persisted. The hash uses the same shared-device scheme as
+    // the PIN profile store, so the confirm turn compares hashes only and
+    // the raw digits never reach the session row.
+    let finalState = turn.state;
+    if (finalState.moneyPinDraft !== undefined) {
+      const draftPin = finalState.moneyPinDraft;
+      const user = await this.users.findByPhone(input.phoneNumber);
+      finalState = {
+        ...finalState,
+        moneyPinDraft: undefined,
+        ...(user
+          ? {
+              moneyPinDraftHash: hashSharedDevicePin(
+                ussdDeviceToken(input.phoneNumber),
+                user.id,
+                draftPin
+              )
+            }
+          : {})
+      };
     }
+
+    if (turn.effect) {
+      response = await this.executeEffect(turn.effect, input.phoneNumber, turn.response, finalState);
+    }
+
+    await this.trackPinAttempt(input.phoneNumber, engineState, segment, turn, money);
+
+    const priorMasked = stored?.maskedSegments ?? [];
+    const pinConsumed = segment !== '' && USSD_PIN_MENUS.has(engineState.menu);
+    const maskedSegments =
+      pinConsumed && !priorMasked.includes(segments.length - 1)
+        ? [...priorMasked, segments.length - 1]
+        : priorMasked;
+    const lastText = pinConsumed
+      ? segments
+          .map((seg, index) => (maskedSegments.includes(index) ? PIN_MASK : seg))
+          .join('*')
+      : maskSegments(priorMasked);
 
     const record: UssdSessionRecord = {
       sessionId: input.sessionId,
       phone: input.phoneNumber,
       msisdn: input.phoneNumber,
       state: {
-        engine: turn.state,
-        lastText: text,
-        lastResponse: response
+        engine: finalState,
+        lastText,
+        lastResponse: response,
+        ...(maskedSegments.length > 0 ? { maskedSegments } : {})
       } as unknown as Record<string, unknown>,
-      currentMenu: turn.state.menu,
+      currentMenu: finalState.menu,
       createdAt: existing?.createdAt ?? new Date(now).toISOString(),
       expiresAt: new Date(now + USSD_SESSION_TTL_MS).toISOString()
     };
@@ -248,11 +354,12 @@ export class UssdService {
     return response;
   }
 
-  /** Executes a registration/enrolment effect; swaps the response on failure. */
+  /** Executes a registration/enrolment/PIN effect; swaps the response on failure. */
   private async executeEffect(
     effect: NonNullable<ReturnType<typeof handleUssdTurn>['effect']>,
     phone: string,
-    successResponse: string
+    successResponse: string,
+    state: UssdSessionState
   ): Promise<string> {
     try {
       if (effect.type === 'register') {
@@ -273,6 +380,26 @@ export class UssdService {
         await this.users.setVerified(created.id, true);
         return successResponse;
       }
+      if (effect.type === 'money_set_pin') {
+        // Wave AG6: persist the pending PIN as a shared-device PIN profile.
+        // The effect carries no PIN material — the salted hash sits in the
+        // session state (put there by the draft sanitiser above).
+        if (!this.pinProfiles || !state.moneyPinDraftHash) {
+          return 'END Service unavailable. Please try again shortly.';
+        }
+        const user = await this.users.findByPhone(phone);
+        if (!user) {
+          return 'END Register first (menu option 1) to use My money.';
+        }
+        await this.pinProfiles.save({
+          deviceToken: ussdDeviceToken(phone),
+          userId: user.id,
+          pinHash: state.moneyPinDraftHash,
+          attempts: 0,
+          createdAt: new Date().toISOString()
+        });
+        return successResponse;
+      }
       const user = await this.users.findByPhone(phone);
       if (!user) {
         return 'END Register first (menu option 1) to enrol in a course.';
@@ -287,6 +414,239 @@ export class UssdService {
       }
       this.logger.warn(`USSD ${effect.type} effect failed: ${(error as Error).message}`);
       return 'END Service unavailable. Please try again shortly.';
+    }
+  }
+
+  /**
+   * My-money data for one turn (wave AG6). Gathered only when the current
+   * menu can reach the money flow (main menu or a money_* menu), flag-gated
+   * like the Planting-Window Pulse, and fail-closed throughout: unwired
+   * deps, flag off, lookup failure → available:false and the menu answers
+   * "unavailable" honestly. Balances are gathered ONLY on money_menu turns
+   * (post-PIN); PIN secrets never enter the returned data — only the
+   * service-computed match booleans.
+   */
+  private async moneyData(
+    phone: string,
+    engineState: UssdSessionState,
+    segment: string
+  ): Promise<UssdMenuData['money'] | undefined> {
+    const needed = engineState.menu === 'main' || engineState.menu.startsWith('money_');
+    if (!needed) {
+      return undefined;
+    }
+    const { ledger, credit, savings, vouchers, pinProfiles, flags } = this;
+    if (!ledger || !credit || !savings || !vouchers || !pinProfiles || !flags) {
+      return { available: false, registered: false, pinConfigured: false, pinLocked: false };
+    }
+    try {
+      const user = await this.users.findByPhone(phone);
+      if (!user) {
+        return { available: true, registered: false, pinConfigured: false, pinLocked: false };
+      }
+      // Rollout flag (DB-backed, default OFF) — same doctrine as the pulse.
+      const enabled = await flags.isEnabled(USSD_MONEY_MENU_FLAG, {
+        userId: user.id,
+        roles: user.roles
+      });
+      if (!enabled) {
+        return { available: false, registered: true, pinConfigured: false, pinLocked: false };
+      }
+      const deviceToken = ussdDeviceToken(phone);
+      const profile = await pinProfiles.find(deviceToken, user.id);
+      const nowIso = new Date().toISOString();
+      const pinLocked = !!profile?.lockedUntil && profile.lockedUntil > nowIso;
+      const money: NonNullable<UssdMenuData['money']> = {
+        available: true,
+        registered: true,
+        pinConfigured: !!profile,
+        pinLocked
+      };
+      if (profile && !pinLocked && engineState.menu === 'money_gate' && segment !== '') {
+        money.pinMatches =
+          profile.pinHash === hashSharedDevicePin(deviceToken, user.id, segment);
+      }
+      if (
+        engineState.menu === 'money_gate_confirm' &&
+        engineState.moneyPinDraftHash &&
+        segment !== ''
+      ) {
+        money.confirmMatches =
+          hashSharedDevicePin(deviceToken, user.id, segment) === engineState.moneyPinDraftHash;
+      }
+      if (engineState.menu === 'money_menu') {
+        await this.fillMoneyBalances(money, user, { ledger, credit, savings, vouchers });
+      }
+      return money;
+    } catch (error) {
+      this.logger.warn(`USSD money data failed: ${(error as Error).message}`);
+      return { available: false, registered: false, pinConfigured: false, pinLocked: false };
+    }
+  }
+
+  /**
+   * Harvest-window pull data (wave AG6 innovation I5). Computed on
+   * main-menu turns only (the readout is a one-shot END from option 8).
+   * Unwired deps or a source error → available:false (the menu answers
+   * "unavailable" honestly); no user or no active plantings → the honest
+   * empty state. Per-planting failures are skipped, never fatal.
+   */
+  private async harvestData(
+    phone: string,
+    engineState: UssdSessionState
+  ): Promise<UssdMenuData['harvest'] | undefined> {
+    if (engineState.menu !== 'main') {
+      return undefined;
+    }
+    const { farms, harvestPlanner } = this;
+    if (!farms || !harvestPlanner) {
+      return { available: false };
+    }
+    try {
+      const user = await this.users.findByPhone(phone);
+      if (!user) {
+        return { available: true, empty: true };
+      }
+      const plots = await farms.listPlots(user, {});
+      const items: NonNullable<UssdMenuData['harvest']>['items'] = [];
+      for (const plot of plots.slice(0, 3)) {
+        const plantings = await farms.listPlantings(user, plot.id);
+        for (const planting of plantings) {
+          if (planting.status !== 'growing' && planting.status !== 'partially_harvested') {
+            continue;
+          }
+          try {
+            const assessment = await harvestPlanner.assess({
+              crop: planting.crop,
+              plantedAt: planting.plantedAt,
+              latitude: plot.centroidLat,
+              longitude: plot.centroidLong
+            });
+            items.push({
+              crop: planting.crop,
+              readiness: assessment.readiness,
+              daysToWindowStart: assessment.daysToWindowStart,
+              earliest: assessment.window.earliest,
+              latest: assessment.window.latest
+            });
+          } catch {
+            // Unsupported crop or bad planting date — skip, never fatal.
+          }
+        }
+      }
+      items.sort((a, b) => a.daysToWindowStart - b.daysToWindowStart);
+      const top = items.slice(0, 3);
+      return top.length === 0 ? { available: true, empty: true } : { available: true, items: top };
+    } catch (error) {
+      this.logger.warn(`USSD harvest data failed: ${(error as Error).message}`);
+      return { available: false };
+    }
+  }
+
+  /**
+   * Balance gathering for money_menu turns. A missing wallet account is an
+   * honest "no wallet yet"; a SOURCE ERROR sets balancesError so the menu
+   * answers "unavailable" rather than showing a fabricated figure.
+   */
+  private async fillMoneyBalances(
+    money: NonNullable<UssdMenuData['money']>,
+    user: User,
+    deps: {
+      ledger: LedgerService;
+      credit: CreditService;
+      savings: CreditSavingsService;
+      vouchers: InputVouchersService;
+    }
+  ): Promise<void> {
+    let balancesError = false;
+    try {
+      const balance = await deps.ledger.balance(farmerWalletAccountCode(user.id));
+      money.walletBalanceKobo = balance.balanceKobo;
+    } catch (error) {
+      if (!(error instanceof NotFoundException)) {
+        balancesError = true;
+      }
+      // NotFoundException → no wallet account yet; the menu answers honestly.
+    }
+    try {
+      const vouchers = await deps.vouchers.listVouchers({ farmerId: user.id });
+      // "Ready to redeem" (web farmer view parity): distributed to the
+      // farmer, still open (issued or partly redeemed) and unexpired.
+      const nowIso = new Date().toISOString();
+      const redeemable = vouchers.filter(
+        (voucher) =>
+          voucher.distributedAt !== undefined &&
+          (voucher.status === 'ISSUED' || voucher.status === 'PARTIALLY_REDEEMED') &&
+          voucher.expiresAt > nowIso
+      );
+      money.voucherCount = redeemable.length;
+      money.voucherRemainingKobo = redeemable.reduce(
+        (sum, voucher) => sum + Math.max(0, voucher.amountKobo - (voucher.redeemedAmountKobo ?? 0)),
+        0
+      );
+    } catch {
+      balancesError = true;
+    }
+    try {
+      const account = await deps.savings.getOwnAccount({ id: user.id, roles: user.roles });
+      money.savingsBalanceKobo = account.balanceKobo;
+    } catch {
+      balancesError = true;
+    }
+    try {
+      const loans = await deps.credit.listLoans({ id: user.id, roles: user.roles });
+      money.activeLoans = loans.filter(
+        (loan) =>
+          loan.status === 'approved' || loan.status === 'disbursed' || loan.status === 'repaying'
+      ).length;
+    } catch {
+      balancesError = true;
+    }
+    if (balancesError) {
+      money.balancesError = true;
+    }
+  }
+
+  /**
+   * Wrong-PIN attempt accounting (wave AG6): increments on a failed verify
+   * turn, locks the profile for USSD_PIN_LOCK_MS after USSD_PIN_MAX_ATTEMPTS
+   * consecutive failures, and resets the counter on a successful unlock.
+   * Best-effort — a counter failure never breaks the farmer's turn.
+   */
+  private async trackPinAttempt(
+    phone: string,
+    prevState: UssdSessionState,
+    segment: string,
+    turn: UssdTurn,
+    money: UssdMenuData['money'] | undefined
+  ): Promise<void> {
+    if (!this.pinProfiles || !money?.registered || !money.pinConfigured) {
+      return;
+    }
+    if (prevState.menu !== 'money_gate' || segment === '') {
+      return;
+    }
+    try {
+      const user = await this.users.findByPhone(phone);
+      if (!user) {
+        return;
+      }
+      const deviceToken = ussdDeviceToken(phone);
+      if (turn.state.menu === 'money_menu') {
+        await this.pinProfiles.update(deviceToken, user.id, { attempts: 0 });
+        return;
+      }
+      if (money.pinMatches === false && !turn.end) {
+        const attempts = await this.pinProfiles.incrementAttempts(deviceToken, user.id);
+        if (attempts >= USSD_PIN_MAX_ATTEMPTS) {
+          await this.pinProfiles.update(deviceToken, user.id, {
+            attempts: 0,
+            lockedUntil: new Date(Date.now() + USSD_PIN_LOCK_MS).toISOString()
+          });
+        }
+      }
+    } catch (error) {
+      this.logger.warn(`USSD PIN attempt tracking failed: ${(error as Error).message}`);
     }
   }
 
