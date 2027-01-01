@@ -2,9 +2,12 @@ import { NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { Course, Opportunity } from '@agric-platform/shared';
 import { createInMemoryCommodityPriceRepository } from '../../database/repositories/commodity-price.repository.js';
+import { InMemoryPinProfileRepository } from '../../database/repositories/pin-profile.repository.js';
 import { createInMemoryUserRepository } from '../../database/repositories/user.repository.js';
 import { createInMemoryUssdSessionRepository } from '../../database/repositories/ussd-session.repository.js';
 import { InMemoryKeyValueStore, type KeyValueStore } from '../../redis/key-value-store.js';
+import type { FarmsService } from '../farms/farms.service.js';
+import type { HarvestPlannerService } from '../harvest-planner/harvest-planner.service.js';
 import type { LearningService } from '../learning/learning.service.js';
 import type { OpportunitiesService } from '../opportunities/opportunities.service.js';
 import { UsersService } from '../users/users.service.js';
@@ -77,6 +80,8 @@ function build(
     enrol?: LearningService['enrol'];
     env?: NodeJS.ProcessEnv;
     kv?: KeyValueStore;
+    farms?: FarmsService;
+    harvestPlanner?: HarvestPlannerService;
   } = {}
 ) {
   const users = new UsersService(createInMemoryUserRepository());
@@ -99,7 +104,14 @@ function build(
     undefined,
     undefined,
     undefined,
-    overrides.kv ?? new InMemoryKeyValueStore()
+    overrides.kv ?? new InMemoryKeyValueStore(),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    overrides.farms,
+    overrides.harvestPlanner
   );
   return { service, users, sessions, learning, prices, opportunities };
 }
@@ -831,5 +843,269 @@ describe('UssdService menu reference cache (perf P1-2)', () => {
     });
     expect(body.startsWith('CON ')).toBe(true);
     expect(priceScans).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('UssdService My-money menu (wave AG6)', () => {
+  // No '1234' substring — the no-raw-PIN-at-rest assertion would collide.
+  const PHONE = '+2348099900055';
+
+  function buildMoney(overrides: { walletKobo?: number; loanCount?: number } = {}) {
+    const users = new UsersService(createInMemoryUserRepository());
+    const opportunities = { all: async () => OPPORTUNITIES } as unknown as OpportunitiesService;
+    const learning = {
+      allCourses: async () => COURSES,
+      enrol: vi.fn(async () => ({ id: 'enrol-1' }))
+    } as unknown as LearningService;
+    const sessions = createInMemoryUssdSessionRepository();
+    const prices = createInMemoryCommodityPriceRepository(PRICES);
+    const flags = { isEnabled: vi.fn(async () => true) };
+    const ledger = {
+      balance: vi.fn(async (accountCode: string) => {
+        if (overrides.walletKobo === undefined) {
+          throw new NotFoundException(`Ledger account '${accountCode}' not found`);
+        }
+        return {
+          accountCode,
+          debitsKobo: overrides.walletKobo,
+          creditsKobo: 0,
+          balanceKobo: overrides.walletKobo
+        };
+      })
+    };
+    const credit = {
+      listLoans: vi.fn(async () =>
+        Array.from({ length: overrides.loanCount ?? 0 }, (_, index) => ({
+          id: `loan-${index}`,
+          status: 'repaying'
+        }))
+      )
+    };
+    const savings = { getOwnAccount: vi.fn(async () => ({ balanceKobo: 25_000 })) };
+    const vouchers = {
+      listVouchers: vi.fn(async () => [
+        {
+          id: 'v-1',
+          farmerId: 'unused',
+          status: 'ISSUED',
+          amountKobo: 500_000,
+          distributedAt: '2026-01-01T00:00:00.000Z',
+          expiresAt: '2099-01-01T00:00:00.000Z'
+        }
+      ])
+    };
+    const pinProfiles = new InMemoryPinProfileRepository();
+    const service = new UssdService(
+      users,
+      opportunities,
+      learning,
+      sessions,
+      prices,
+      ENABLED_ENV,
+      undefined,
+      undefined,
+      flags as never,
+      new InMemoryKeyValueStore(),
+      ledger as never,
+      credit as never,
+      savings as never,
+      vouchers as never,
+      pinProfiles
+    );
+    return { service, users, sessions, pinProfiles, ledger, flags };
+  }
+
+  async function dial(
+    service: UssdService,
+    sessionId: string,
+    texts: string[]
+  ): Promise<string[]> {
+    const bodies: string[] = [];
+    for (let index = 0; index < texts.length; index += 1) {
+      // AT cumulative text: the opening dial is '', later turns are the
+      // `*`-joined inputs AFTER the opening dial (never a leading '*').
+      bodies.push(
+        await service.handleCallback({
+          sessionId,
+          phoneNumber: PHONE,
+          text: texts.slice(1, index + 1).join('*')
+        })
+      );
+    }
+    return bodies;
+  }
+
+  it('runs the full PIN set → verify → balance flow and masks PINs at rest', async () => {
+    const { service, users, sessions, pinProfiles } = buildMoney({ walletKobo: 150_000 });
+    await users.create({
+      phone: PHONE,
+      fullName: 'Amina Bello',
+      roles: ['farmer'],
+      preferredLanguage: 'en'
+    });
+
+    // Set flow: main → 7 → new PIN → confirm.
+    const setBodies = await dial(service, 'sess-money-set', ['', '7', '1234', '1234']);
+    expect(setBodies[1]).toContain('Set your 4-digit PIN');
+    expect(setBodies[2]).toContain('Enter the PIN again');
+    expect(setBodies[3]).toContain('PIN saved');
+
+    const profile = await pinProfiles.find(`ussd:${PHONE}`, (await users.findByPhone(PHONE))!.id);
+    expect(profile).toBeDefined();
+    expect(profile!.pinHash).not.toContain('1234');
+
+    // Raw PIN digits must never sit in the session row — masked at rest.
+    const setSession = await sessions.findById('sess-money-set');
+    expect(JSON.stringify(setSession)).not.toContain('1234');
+
+    // Verify flow: a fresh session unlocks with the saved PIN.
+    const verifyBodies = await dial(service, 'sess-money-open', ['', '7', '1234']);
+    expect(verifyBodies[1]).toContain('Enter your 4-digit PIN');
+    expect(verifyBodies[2]).toContain('1 Wallet');
+    const walletBodies = await service.handleCallback({
+      sessionId: 'sess-money-open',
+      phoneNumber: PHONE,
+      text: '7*1234*1'
+    });
+    expect(walletBodies).toContain('Wallet: NGN 1,500');
+  });
+
+  it('answers "no wallet yet" honestly when the ledger account is absent', async () => {
+    const { service, users } = buildMoney({ walletKobo: undefined });
+    await users.create({
+      phone: PHONE,
+      fullName: 'Amina Bello',
+      roles: ['farmer'],
+      preferredLanguage: 'en'
+    });
+    await dial(service, 'sess-money-set2', ['', '7', '1234', '1234']);
+    await dial(service, 'sess-money-open2', ['', '7', '1234']);
+    const body = await service.handleCallback({
+      sessionId: 'sess-money-open2',
+      phoneNumber: PHONE,
+      text: '7*1234*1'
+    });
+    expect(body).toContain('No wallet yet');
+  });
+
+  it('locks the money menu after 3 wrong PINs and reports honestly', async () => {
+    const { service, users } = buildMoney({ walletKobo: 100 });
+    await users.create({
+      phone: PHONE,
+      fullName: 'Amina Bello',
+      roles: ['farmer'],
+      preferredLanguage: 'en'
+    });
+    await dial(service, 'sess-money-set3', ['', '7', '1234', '1234']);
+    for (const attempt of ['sess-w1', 'sess-w2', 'sess-w3']) {
+      const bodies = await dial(service, attempt, ['', '7', '0000']);
+      expect(bodies[2]).toContain('Wrong PIN');
+    }
+    const locked = await dial(service, 'sess-w4', ['', '7']);
+    expect(locked[1]).toContain('PIN locked');
+  });
+
+  it('answers "unavailable" when the rollout flag is off', async () => {
+    const { service, users, flags } = buildMoney({ walletKobo: 100 });
+    flags.isEnabled.mockResolvedValue(false);
+    await users.create({
+      phone: PHONE,
+      fullName: 'Amina Bello',
+      roles: ['farmer'],
+      preferredLanguage: 'en'
+    });
+    const bodies = await dial(service, 'sess-money-flag', ['', '7']);
+    expect(bodies[1]).toContain('Money info unavailable');
+  });
+});
+
+describe('UssdService harvest window (wave AG6 I5)', () => {
+  const PHONE = '+234870';
+
+  async function dial(
+    service: UssdService,
+    sessionId: string,
+    texts: string[]
+  ): Promise<string[]> {
+    const bodies: string[] = [];
+    for (let index = 0; index < texts.length; index += 1) {
+      bodies.push(
+        await service.handleCallback({
+          sessionId,
+          phoneNumber: PHONE,
+          text: texts.slice(1, index + 1).join('*')
+        })
+      );
+    }
+    return bodies;
+  }
+
+  function stubFarms(overrides: { throwOnPlots?: boolean } = {}): FarmsService {
+    return {
+      listPlots: vi.fn(async () => {
+        if (overrides.throwOnPlots) {
+          throw new Error('farms store down');
+        }
+        return [{ id: 'plot-1', centroidLat: 11.08, centroidLong: 7.72 }];
+      }),
+      listPlantings: vi.fn(async () => [
+        { crop: 'maize', plantedAt: '2027-02-14', status: 'growing' }
+      ])
+    } as unknown as FarmsService;
+  }
+
+  function stubPlanner(): HarvestPlannerService {
+    return {
+      assess: vi.fn(async () => ({
+        available: true,
+        crop: 'maize',
+        plantedAt: '2027-02-14',
+        window: { earliest: '2027-06-01', latest: '2027-06-16' },
+        readiness: 'ready',
+        daysToWindowStart: 0,
+        suggestedHarvestDays: null,
+        forecastNote: 'forecast_unavailable_window_is_literature_based'
+      }))
+    } as unknown as HarvestPlannerService;
+  }
+
+  it('serves the FAO-56 window for an active planting on option 8', async () => {
+    const { service, users } = build({ farms: stubFarms(), harvestPlanner: stubPlanner() });
+    await users.create({
+      phone: PHONE,
+      fullName: 'Musa Garba',
+      roles: ['farmer'],
+      preferredLanguage: 'en'
+    });
+    const bodies = await dial(service, 'sess-h1', ['', '8']);
+    expect(bodies[1]).toContain('Harvest window');
+    expect(bodies[1]).toContain('maize: ready now');
+  });
+
+  it('answers "no active plantings" honestly for an unregistered phone', async () => {
+    const { service } = build({ farms: stubFarms(), harvestPlanner: stubPlanner() });
+    const bodies = await dial(service, 'sess-h2', ['', '8']);
+    expect(bodies[1]).toContain('No active plantings yet.');
+  });
+
+  it('answers "unavailable" when the harvest feature is unwired', async () => {
+    const { service } = build();
+    const bodies = await dial(service, 'sess-h3', ['', '8']);
+    expect(bodies[1]).toContain('Harvest window unavailable now.');
+  });
+
+  it('fails closed to "unavailable" when the farms store errors', async () => {
+    const { service, users } = build({
+      farms: stubFarms({ throwOnPlots: true }),
+      harvestPlanner: stubPlanner()
+    });
+    await users.create({
+      phone: PHONE,
+      fullName: 'Musa Garba',
+      roles: ['farmer'],
+      preferredLanguage: 'en'
+    });
+    const bodies = await dial(service, 'sess-h4', ['', '8']);
+    expect(bodies[1]).toContain('Harvest window unavailable now.');
   });
 });
