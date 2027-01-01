@@ -157,7 +157,7 @@ export interface RegisterInput {
   fullName: string;
   email?: string;
   roles: UserRole[];
-  preferredLanguage: 'en' | 'ha' | 'yo' | 'ig';
+  preferredLanguage: LanguageCode;
 }
 
 export interface RegisteredSession {
@@ -3248,7 +3248,7 @@ export function fetchCreditScoreAssessment(
 }
 
 /* ------------------------- voice agronomist (wave-voice) ---------------- */
-/* Mirrors apps/api/src/modules/voice (voice.controller). Plain `{ data: T } */
+/* Mirrors apps/api/src/modules/voice (voice.controller). Plain `{ data: T }` */
 /* envelopes throughout. Agent-assist console endpoints are role-gated        */
 /* (agronomist/admin) server-side.                                            */
 
