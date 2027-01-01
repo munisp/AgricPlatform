@@ -220,4 +220,147 @@ export function registerAgronomyGeoId(input: {
   return apiFetch('/agronomy/geoid/register', { method: 'POST', body: input });
 }
 
-/* --- end agronomy (waves AG1+AG2) --- */
+/* --------------------------- wave AG4 -------------------------------- */
+
+export interface SoilProfileResult {
+  latitude: number;
+  longitude: number;
+  clayPct: number;
+  sandPct: number;
+  siltPct: number;
+  ph: number;
+  organicCarbonGKg: number;
+  texture: string;
+  awcMmPerM: number;
+  rootZoneWaterMm: number;
+  basis: AgronomyBasis;
+  source: string;
+  fetchedAt: string;
+  calibration: { status: string; note: string };
+}
+
+export interface SeasonalOutlookResult {
+  months: { month: string; tempMeanC: number; precipitationMm: number }[];
+  /** Always 'low' — honest tropical seasonal skill label. */
+  skill: 'low';
+  basis: AgronomyBasis;
+  source: string;
+  fetchedAt: string;
+}
+
+export interface NdviHealthResult {
+  points: { date: string; ndvi: number }[];
+  assessment: { status: 'healthy' | 'watch' | 'stress'; mean: number; trend: number; latest: number };
+  basis: AgronomyBasis;
+  source: string;
+  fetchedAt: string;
+  calibration: { status: string; note: string };
+}
+
+export interface PestDiagnosisResult {
+  candidates: { pestId: string; pestName: string; confidence: number }[];
+  basis: AgronomyBasis;
+  source: string;
+  reviewNote: string;
+  fetchedAt: string;
+}
+
+export interface CreditReadinessResult {
+  score: number;
+  band: 'nascent' | 'emerging' | 'established' | 'strong';
+  factors: { factor: string; points: number; maxPoints: number; note: string }[];
+  provenance: 'advisory_only_not_a_credit_decision';
+  plotId: string;
+  windowDays: number;
+}
+
+export interface TrialObservation {
+  id: string;
+  observerUserId: string;
+  plotId?: string;
+  state: string;
+  latitude: number;
+  longitude: number;
+  crop: string;
+  measurement: string;
+  value: number;
+  observedAt: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface TrialCoverageResult {
+  coverage: { crop: string; measurement: string; observations: number; latestObservedAt: string }[];
+  totalObservations: number;
+  note: string;
+}
+
+export function fetchSoilProfile(params: {
+  lat: number;
+  long: number;
+}): Promise<{ data: SoilProfileResult }> {
+  return apiFetch('/agronomy/soil/profile', { query: { ...params } });
+}
+
+export function fetchSeasonalOutlook(params: {
+  lat: number;
+  long: number;
+  months?: number;
+}): Promise<{ data: SeasonalOutlookResult }> {
+  return apiFetch('/agronomy/weather/seasonal-outlook', { query: { ...params } });
+}
+
+export function fetchNdviHealth(params: {
+  lat: number;
+  long: number;
+  days?: number;
+}): Promise<{ data: NdviHealthResult }> {
+  return apiFetch('/agronomy/ndvi/plot-health', { query: { ...params } });
+}
+
+export function diagnosePestImage(input: {
+  imageRef?: string;
+  imageBase64?: string;
+  crop?: string;
+}): Promise<{ data: PestDiagnosisResult }> {
+  return apiFetch('/agronomy/pest/diagnose', { method: 'POST', body: input });
+}
+
+export function fetchCreditReadiness(plotId: string): Promise<{ data: CreditReadinessResult }> {
+  return apiFetch('/agronomy/credit-readiness', { query: { plotId } });
+}
+
+export function recordTrialObservation(input: {
+  id?: string;
+  plotId?: string;
+  state: string;
+  latitude: number;
+  longitude: number;
+  crop: string;
+  measurement: string;
+  value: number;
+  observedAt: string;
+  notes?: string;
+}): Promise<{ data: { observation: TrialObservation; replayed: boolean } }> {
+  return apiFetch('/agronomy/calibration/observations', { method: 'POST', body: input });
+}
+
+export function fetchTrialObservations(params: {
+  crop?: string;
+  measurement?: string;
+  state?: string;
+}): Promise<{ data: TrialObservation[] }> {
+  return apiFetch('/agronomy/calibration/observations', { query: { ...params } });
+}
+
+export function fetchTrialCoverage(): Promise<{ data: TrialCoverageResult }> {
+  return apiFetch('/agronomy/calibration/coverage');
+}
+
+export function fetchAgronomyIntegrationsStatus(): Promise<{
+  data: Record<string, AgronomyDriverStatus>;
+}> {
+  return apiFetch('/agronomy/integrations/status');
+}
+
+/* --- end agronomy (waves AG1+AG2+AG4) --- */
