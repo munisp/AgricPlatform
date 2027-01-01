@@ -485,4 +485,141 @@ export function registerAgronomyGeoId(
   return client.apiFetch('/agronomy/geoid/register', { method: 'POST', body: input, ...options });
 }
 
+/* --------------------------- wave AG4 -------------------------------- */
+
+export interface AgronomySoilProfile {
+  texture: string;
+  ph: number;
+  organicCarbonGKg: number;
+  awcMmPerM: number;
+  rootZoneWaterMm: number;
+  basis: 'live' | 'stub';
+  source: string;
+}
+
+export interface AgronomySeasonalOutlook {
+  months: { month: string; tempMeanC: number; precipitationMm: number }[];
+  skill: 'low';
+  basis: 'live' | 'stub';
+}
+
+export interface AgronomyNdviHealth {
+  points: { date: string; ndvi: number }[];
+  assessment: { status: 'healthy' | 'watch' | 'stress'; mean: number; trend: number; latest: number };
+  basis: 'live' | 'stub';
+}
+
+export interface AgronomyPestDiagnosis {
+  candidates: { pestId: string; pestName: string; confidence: number }[];
+  basis: 'live' | 'stub';
+  reviewNote: string;
+}
+
+export interface AgronomyCreditReadiness {
+  score: number;
+  band: 'nascent' | 'emerging' | 'established' | 'strong';
+  factors: { factor: string; points: number; maxPoints: number; note: string }[];
+  provenance: 'advisory_only_not_a_credit_decision';
+  plotId: string;
+}
+
+export interface FarmActivityRecord {
+  id: string;
+  plotId: string;
+  plantingId?: string;
+  type: string;
+  activityDate: string;
+  materials: { name: string; quantity?: number; unit?: string }[];
+  notes?: string;
+  source: string;
+}
+
+export function fetchAgronomySoilProfile(
+  client: ApiClient,
+  params: { lat: number; long: number },
+  options?: ReadOptions
+): Promise<{ data: AgronomySoilProfile }> {
+  return client.apiFetch('/agronomy/soil/profile', { query: { ...params }, ...options });
+}
+
+export function fetchAgronomySeasonalOutlook(
+  client: ApiClient,
+  params: { lat: number; long: number; months?: number },
+  options?: ReadOptions
+): Promise<{ data: AgronomySeasonalOutlook }> {
+  return client.apiFetch('/agronomy/weather/seasonal-outlook', { query: { ...params }, ...options });
+}
+
+export function fetchAgronomyNdviHealth(
+  client: ApiClient,
+  params: { lat: number; long: number; days?: number },
+  options?: ReadOptions
+): Promise<{ data: AgronomyNdviHealth }> {
+  return client.apiFetch('/agronomy/ndvi/plot-health', { query: { ...params }, ...options });
+}
+
+export function diagnoseAgronomyPestImage(
+  client: ApiClient,
+  input: { imageRef?: string; imageBase64?: string; crop?: string }
+): Promise<{ data: AgronomyPestDiagnosis }> {
+  return client.apiFetch('/agronomy/pest/diagnose', { method: 'POST', body: input });
+}
+
+export function fetchAgronomyCreditReadiness(
+  client: ApiClient,
+  plotId: string,
+  options?: ReadOptions
+): Promise<{ data: AgronomyCreditReadiness }> {
+  return client.apiFetch('/agronomy/credit-readiness', { query: { plotId }, ...options });
+}
+
+export function recordFarmActivity(
+  client: ApiClient,
+  plotId: string,
+  input: {
+    id?: string;
+    plantingId?: string;
+    type: string;
+    activityDate: string;
+    materials?: { name: string; quantity?: number; unit?: string }[];
+    notes?: string;
+    source?: string;
+  }
+): Promise<{ data: { activity: FarmActivityRecord; replayed: boolean } }> {
+  return client.apiFetch(`/farms/plots/${encodeURIComponent(plotId)}/activities`, {
+    method: 'POST',
+    body: input
+  });
+}
+
+export function fetchFarmActivities(
+  client: ApiClient,
+  plotId: string,
+  params: { plantingId?: string; type?: string } = {},
+  options?: ReadOptions
+): Promise<{ data: FarmActivityRecord[] }> {
+  return client.apiFetch(`/farms/plots/${encodeURIComponent(plotId)}/activities`, {
+    query: { ...params },
+    ...options
+  });
+}
+
+export function recordTrialObservation(
+  client: ApiClient,
+  input: {
+    id?: string;
+    plotId?: string;
+    state: string;
+    latitude: number;
+    longitude: number;
+    crop: string;
+    measurement: string;
+    value: number;
+    observedAt: string;
+    notes?: string;
+  }
+): Promise<{ data: { observation: unknown; replayed: boolean } }> {
+  return client.apiFetch('/agronomy/calibration/observations', { method: 'POST', body: input });
+}
+
 /* --- end agronomy --- */
