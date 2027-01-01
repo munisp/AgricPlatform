@@ -22,7 +22,11 @@ function ProductCard({ product }: { product: ProductDef }) {
   const body = (
     <>
       <div className="product-card-head">
-        <span className={`product-glyph glyph-${product.glyph}`} aria-hidden="true" />
+        {/* Wave AG6: pictogram inside the family-coloured tile. The text
+            label below is always present — never icon-only. */}
+        <span className={`product-glyph glyph-${product.glyph}`} aria-hidden="true">
+          {product.icon}
+        </span>
         {badge}
       </div>
       <span className="product-title">{t(product.titleKey)}</span>
