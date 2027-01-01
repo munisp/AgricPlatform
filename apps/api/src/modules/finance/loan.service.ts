@@ -507,11 +507,25 @@ export class LoanService {
     // Guarded write: concurrent confirmations of the same installment race
     // here; the loser's ledger call replayed via the idempotency key and the
     // conditional update fails with a 409 instead of double-recording.
+    // Wave AG5: the installment CAS and its event commit in one transaction
+    // on pg — a crash can no longer lose finance.loan.repayment_received
+    // after the installment flips to paid.
+    const event = this.events.build(
+      'finance.loan.repayment_received',
+      { loanId, sequence, totalKobo: installment.totalKobo },
+      actorId
+    );
     const updated = await this.schedules.updateExpected(
       installment.id,
       { status: 'paid', paidAt: now, paymentReference },
-      { status: installment.status }
+      { status: installment.status },
+      event
     );
+    if (this.schedules.transactionalOutbox) {
+      this.events.emit(event);
+    } else {
+      await this.events.persist(event);
+    }
     await this.audit?.record({
       actorId,
       action: 'finance.loan.repayment_received',
@@ -519,11 +533,6 @@ export class LoanService {
       entityId: installment.id,
       metadata: { loanId, sequence, totalKobo: installment.totalKobo, paymentReference }
     });
-    await this.events.publish(
-      'finance.loan.repayment_received',
-      { loanId, sequence, totalKobo: installment.totalKobo },
-      actorId
-    );
     await this.closeIfFullyRepaid(loanId, actorId, now);
     return updated;
   }
