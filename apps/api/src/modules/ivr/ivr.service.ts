@@ -4,8 +4,10 @@ import { missingAtCallbackConfig } from '../../common/auth/at-callback.utils.js'
 import { isProduction } from '../../common/auth/auth.config.js';
 import {
   COMMODITY_PRICE_REPOSITORY,
-  IVR_CALL_REPOSITORY
+  IVR_CALL_REPOSITORY,
+  KEY_VALUE_STORE
 } from '../../database/persistence.tokens.js';
+import type { KeyValueStore } from '../../redis/key-value-store.js';
 import type { CommodityPriceRepository } from '../../database/repositories/commodity-price.repository.js';
 import type {
   IvrCallRecord,
@@ -23,10 +25,17 @@ import {
   type IvrCallState,
   type IvrMenuData
 } from './call-flow.js';
+import { IVR_PROMPTS, type IvrLanguageCode } from './ivr-i18n.js';
 import { emptyVoiceXml, renderVoiceXml } from './voice-xml.js';
 
 /** Inactivity window for one IVR call session (AT voice calls are short). */
 export const IVR_SESSION_TTL_MS = 10 * 60 * 1000;
+/**
+ * Per-phone language override retention (wave AG10): ~400 days — far beyond
+ * any call, refreshed on every explicit menu-7 pick (same doctrine as the
+ * WhatsApp preference keys).
+ */
+export const IVR_LANG_TTL_MS = 400 * 24 * 60 * 60 * 1000;
 /** Default sweep cadence for the expired-call sweeper. */
 export const IVR_SWEEP_INTERVAL_MS = 60_000;
 
@@ -102,7 +111,13 @@ export class IvrService {
      * working): when absent the account menu is unreachable — the engine
      * only enters it via menuData().voiceTeller.enabled, which stays false.
      */
-    @Optional() private readonly teller?: VoiceTellerService
+    @Optional() private readonly teller?: VoiceTellerService,
+    /**
+     * Wave AG10: per-phone language override store (menu 7). @Optional so
+     * bare unit-test constructions keep compiling; without it the call
+     * simply resolves the account preferredLanguage / English each turn.
+     */
+    @Optional() @Inject(KEY_VALUE_STORE) private readonly kv?: KeyValueStore
   ) {
     this.driverConfig = resolveIvrDriver(env);
     // Fail closed at boot in production: a live/sandbox IVR driver without
@@ -199,8 +214,11 @@ export class IvrService {
     const opening = !stored || input.dtmfDigits === undefined;
     const engineState = stored?.engine ?? initialIvrState();
     const digits = opening ? undefined : (input.dtmfDigits ?? '');
-    const data = await this.menuData(input.callerNumber);
-    let turn = handleIvrTurn(engineState, digits, data);
+    // Wave AG10: the whole call runs in the caller's language — per-phone
+    // KV override (menu 7), else the account preferredLanguage, else en.
+    const lang = await this.langFor(input.callerNumber);
+    const data = await this.menuData(input.callerNumber, lang);
+    let turn = handleIvrTurn(engineState, digits, data, lang);
 
     // Stage 27 Voice Teller: the engine validated the PIN format and
     // resolved the grammar-slot intent; the teller verifies the PIN, reads
@@ -244,6 +262,12 @@ export class IvrService {
 
     const response = renderVoiceXml(turn.actions);
 
+    // Wave AG10: persist the menu-7 language pick (the engine already
+    // rendered this turn in the new language).
+    if (turn.effect?.type === 'set_language') {
+      await this.kv?.set(this.langKey(input.callerNumber), turn.effect.lang, IVR_LANG_TTL_MS);
+    }
+
     if (turn.effect?.type === 'callback_request') {
       // Agent escalation placeholder: the caller is enqueued on the AT
       // dashboard and the call row is marked `escalated` so support staff
@@ -283,7 +307,7 @@ export class IvrService {
   }
 
   /** Gathers the menu data for one turn (latest price per crop, etc.). */
-  private async menuData(callerNumber: string): Promise<IvrMenuData> {
+  private async menuData(callerNumber: string, lang: IvrLanguageCode): Promise<IvrMenuData> {
     const user = await this.users.findByPhone(callerNumber);
     const [priceRows, advisoryItems, profile, enrolments] = await Promise.all([
       this.prices.find({}),
@@ -291,6 +315,20 @@ export class IvrService {
       this.profileFor(user),
       user ? this.learning.enrolmentsForUser(user.id) : Promise.resolve([])
     ]);
+
+    // Wave AG10 menu 6: the caller's profile-state forecast. A feed failure
+    // degrades to the honest weather_none turn, never a fabricated forecast.
+    const weatherState = profile?.location.state;
+    const weather = weatherState
+      ? await this.advisory
+          .weatherFor(weatherState)
+          .then((snapshot) => ({
+            state: snapshot.state,
+            temperatureCelsius: snapshot.temperatureCelsius,
+            outlook: snapshot.outlook
+          }))
+          .catch(() => undefined)
+      : undefined;
 
     const latestByCrop = new Map<string, (typeof priceRows)[number]>();
     for (const row of priceRows) {
@@ -312,6 +350,7 @@ export class IvrService {
           observedAt: row.observedAt
         })),
       advisory: latestAdvisory(advisoryItems, profile?.location.state),
+      weather,
       caller: user
         ? {
             fullName: user.fullName,
@@ -325,13 +364,35 @@ export class IvrService {
           }
         : undefined,
       // Stage 27 Voice Teller: flag-gated (fail-closed when the teller is
-      // not wired or the flag check throws); locale drives speech templates.
+      // not wired or the flag check throws); the AG10-resolved language
+      // drives the teller's per-locale speech templates.
       voiceTeller: {
         enabled: this.teller ? await this.teller.isEnabled(user?.id) : false,
         registered: !!user,
-        locale: user?.preferredLanguage
+        locale: lang
       }
     };
+  }
+
+  /**
+   * Caller language (wave AG10): per-phone KV override (menu 7), else the
+   * account's preferredLanguage, else English. Unknown codes fall back.
+   */
+  private async langFor(callerNumber: string): Promise<IvrLanguageCode> {
+    const stored = await this.kv?.get(this.langKey(callerNumber));
+    if (stored && stored in IVR_PROMPTS) {
+      return stored as IvrLanguageCode;
+    }
+    const user = await this.users.findByPhone(callerNumber).catch(() => undefined);
+    const preferred = user?.preferredLanguage;
+    if (preferred && preferred in IVR_PROMPTS) {
+      return preferred as IvrLanguageCode;
+    }
+    return 'en';
+  }
+
+  private langKey(callerNumber: string): string {
+    return `ivr:lang:${callerNumber}`;
   }
 
   /** Caller profile, when one exists (never lets a missing profile break a call). */
