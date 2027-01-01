@@ -23,6 +23,7 @@ import { IntegrationsModule } from './modules/integrations/integrations.module.j
 import { LearningModule } from './modules/learning/learning.module.js';
 import { MarketplaceModule } from './modules/marketplace/marketplace.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
+import { OnboardingModule } from './modules/onboarding/onboarding.module.js';
 import { OpportunitiesModule } from './modules/opportunities/opportunities.module.js';
 import { PartnerModule } from './modules/partner/partner.module.js';
 import { PrivacyModule } from './modules/privacy/privacy.module.js';
@@ -147,6 +148,10 @@ import { OfftakeModule } from './modules/marketplace/offtake.module.js';
     MarketplaceModule,
     FinanceModule,
     NotificationsModule,
+    // Wave AG11: stakeholder onboarding (welcome/consent listener +
+    // role-aware activation checklist). After NotificationsModule and
+    // PrivacyModule which it imports.
+    OnboardingModule,
     AdminModule,
     PartnerModule,
     AnalyticsModule,
