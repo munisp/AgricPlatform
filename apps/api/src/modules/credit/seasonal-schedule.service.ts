@@ -251,47 +251,50 @@ export class SeasonalScheduleService {
       );
     }
 
-    // Swap the calendar: remove the pending equal installments and insert
-    // the pinned seasonal ones. No ledger movement — repayment posting is
-    // unchanged (only due dates/amounts differ).
-    for (const repayment of current) {
-      await this.repayments.remove(repayment.id);
-    }
-    const replacements: CreditRepayment[] = [];
-    for (const installment of schedule.installments) {
-      replacements.push(
-        await this.repayments.create({
-          id: newId('crp'),
-          loanId: loan.id,
-          sequence: installment.sequence,
-          dueAt: installment.dueAt,
-          amountKobo: installment.amountKobo,
-          status: 'pending'
-        })
-      );
-    }
-
-    const accepted = await this.seasonal.updateStatusExpected(
-      schedule.id,
-      'accepted',
-      'previewed',
-      { acceptedAt: new Date().toISOString() }
+    // Wave AG5 (funds atomicity): the schedule CAS and the calendar swap
+    // commit as ONE atomic unit inside the repository (single transaction
+    // on pg — a payment confirmed mid-accept aborts the whole swap instead
+    // of having its paid row deleted; a crash can never leave a
+    // half-swapped calendar or an accepted schedule on the old calendar).
+    // No ledger movement — repayment posting is unchanged (only due
+    // dates/amounts differ).
+    const replacements: CreditRepayment[] = schedule.installments.map((installment) => ({
+      id: newId('crp'),
+      loanId: loan.id,
+      sequence: installment.sequence,
+      dueAt: installment.dueAt,
+      amountKobo: installment.amountKobo,
+      status: 'pending'
+    }));
+    const acceptedAt = new Date().toISOString();
+    const event = this.events.build(
+      'credit.seasonal_schedule.accepted',
+      {
+        scheduleId: schedule.id,
+        loanId: loan.id,
+        version: schedule.version,
+        installmentCount: schedule.installments.length,
+        totalKobo: seasonalScheduleTotalKobo(schedule.installments)
+      },
+      actor.id
     );
+    const swapped = await this.seasonal.acceptWithRepaymentSwap({
+      scheduleId: schedule.id,
+      loanId: loan.id,
+      acceptedAt,
+      repayments: replacements,
+      event
+    });
+    const accepted = swapped.schedule;
+    if (this.seasonal.transactionalOutbox) {
+      this.events.emit(event);
+    } else {
+      await this.events.persist(event);
+    }
     this.telemetry.increment('credit.seasonal_schedules_total', 1, {
       action: 'accepted',
       crop: accepted.crop
     });
-    await this.events.publish(
-      'credit.seasonal_schedule.accepted',
-      {
-        scheduleId: accepted.id,
-        loanId: loan.id,
-        version: accepted.version,
-        installmentCount: accepted.installments.length,
-        totalKobo: seasonalScheduleTotalKobo(accepted.installments)
-      },
-      actor.id
-    );
     await this.audit?.record({
       actorId: actor.id,
       action: 'credit.seasonal_schedule.accepted',
@@ -303,7 +306,7 @@ export class SeasonalScheduleService {
         installmentCount: accepted.installments.length
       }
     });
-    return { loan, schedule: accepted, repayments: replacements };
+    return { loan, schedule: accepted, repayments: swapped.repayments };
   }
 
   /** Pinned seasonal schedules for a loan (party-visible, newest first). */
