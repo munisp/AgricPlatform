@@ -1,4 +1,5 @@
 import { ConflictException } from '@nestjs/common';
+import type { DomainEvent } from '../../core/domain-events.service.js';
 
 /**
  * Input-subsidy e-voucher persistence ports (wave NINVOUCHER). Rows map to
@@ -309,6 +310,13 @@ export interface BeneficiaryRepository {
 
 export interface InputVoucherRepository {
   /**
+   * True when updateExpected persists a passed outbox event in the same
+   * database transaction as the state change (PostgreSQL implementation).
+   * Absent/false for the in-memory implementation — callers must then
+   * persist the event via DomainEventsService.persist themselves.
+   */
+  readonly transactionalOutbox?: boolean;
+  /**
    * Throws ConflictException when idempotencyKey already exists. Pass the
    * allocation-lock `tx` (stage 24, audit A4-2) so the insert commits/rolls
    * back WITH the float reservation.
@@ -317,11 +325,18 @@ export interface InputVoucherRepository {
   findById(id: string): Promise<InputVoucherRecord | undefined>;
   findByIdempotencyKey(key: string): Promise<InputVoucherRecord | undefined>;
   find(criteria: InputVoucherCriteria): Promise<InputVoucherRecord[]>;
-  /** Compare-and-set; throws ConflictException when the row moved on. */
+  /**
+   * Compare-and-set; throws ConflictException when the row moved on. When
+   * `outboxEvent` is passed and the implementation sets `transactionalOutbox`,
+   * the state change and the outbox append commit in ONE database
+   * transaction (wave AG5), closing the dual-write window on the redemption
+   * money path.
+   */
   updateExpected(
     id: string,
     patch: Partial<InputVoucherRecord>,
-    expected: Partial<InputVoucherRecord>
+    expected: Partial<InputVoucherRecord>,
+    outboxEvent?: DomainEvent
   ): Promise<InputVoucherRecord>;
   /**
    * WP-G12 batch selection for the stuck-voucher sweeper. The pg
