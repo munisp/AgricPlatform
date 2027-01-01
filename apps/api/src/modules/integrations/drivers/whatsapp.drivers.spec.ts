@@ -99,6 +99,106 @@ describe('inbound webhook normalisation', () => {
   });
 });
 
+describe('wave AG8: interactive lists, media download and richer inbound', () => {
+  it('sends an interactive list message', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ messages: [{ id: 'wamid.3' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const driver = new Dialog360WhatsAppDriver('d360-key', undefined);
+    const result = await driver.sendInteractiveList({
+      to: '2348000000001',
+      bodyText: 'Menu',
+      buttonLabel: 'Options',
+      sectionTitle: 'Main menu',
+      rows: [{ id: '1', title: 'Sell produce' }]
+    });
+    expect(result.providerRef).toBe('wamid.3');
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(init.body as string);
+    expect(body.type).toBe('interactive');
+    expect(body.interactive.type).toBe('list');
+    expect(body.interactive.action.sections[0].rows).toEqual([{ id: '1', title: 'Sell produce' }]);
+  });
+
+  it('flattens interactive list taps to the row id (routes like typing the number)', () => {
+    const driver = new Dialog360WhatsAppDriver('k', undefined);
+    const [message] = driver.normalizeInboundWebhook({
+      messages: [
+        {
+          id: 'm1',
+          from: '234',
+          type: 'interactive',
+          interactive: { type: 'list_reply', list_reply: { id: '3', title: 'Market prices' } }
+        }
+      ]
+    });
+    expect(message.text).toBe('3');
+  });
+
+  it('flattens interactive button taps to the button id', () => {
+    const driver = new Dialog360WhatsAppDriver('k', undefined);
+    const [message] = driver.normalizeInboundWebhook({
+      messages: [
+        {
+          id: 'm2',
+          from: '234',
+          type: 'interactive',
+          interactive: { type: 'button_reply', button_reply: { id: 'YES', title: 'Yes' } }
+        }
+      ]
+    });
+    expect(message.text).toBe('YES');
+  });
+
+  it('surfaces the media id and caption for image messages', () => {
+    const driver = new Dialog360WhatsAppDriver('k', undefined);
+    const [message] = driver.normalizeInboundWebhook({
+      messages: [
+        {
+          id: 'm3',
+          from: '234',
+          type: 'image',
+          image: { id: 'media-1', mime_type: 'image/jpeg', caption: 'Maize leaf' }
+        }
+      ]
+    });
+    expect(message.mediaId).toBe('media-1');
+    expect(message.caption).toBe('Maize leaf');
+    expect(message.text).toBeUndefined();
+  });
+
+  it('downloads media as base64 via the media endpoint with the API key', async () => {
+    const bytes = new TextEncoder().encode('jpeg-bytes');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ url: 'https://lookaside.fbsbx.com/whatsapp/media-1' }))
+      .mockResolvedValueOnce(new Response(bytes, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const driver = new Dialog360WhatsAppDriver('d360-key', undefined);
+    const base64 = await driver.downloadMedia('media-1');
+    expect(Buffer.from(base64, 'base64').toString()).toBe('jpeg-bytes');
+    const [metaUrl] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(metaUrl).toBe('https://waba.360dialog.io/v1/media/media-1');
+    const [, downloadInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect((downloadInit.headers as Record<string, string>)['D360-API-KEY']).toBe('d360-key');
+  });
+
+  it('maps media download http failures to ProviderHttpError', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ url: 'https://lookaside.fbsbx.com/whatsapp/media-9' }))
+      .mockResolvedValueOnce(new Response('gone', { status: 410 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const driver = new Dialog360WhatsAppDriver('d360-key', undefined);
+    await expect(driver.downloadMedia('media-9')).rejects.toThrow(ProviderHttpError);
+  });
+
+  it('throws ProviderHttpError when the media endpoint returns no url', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({})));
+    const driver = new Dialog360WhatsAppDriver('d360-key', undefined);
+    await expect(driver.downloadMedia('media-x')).rejects.toThrow(ProviderHttpError);
+  });
+});
+
 describe('createWhatsAppDriver factory (fail closed)', () => {
   it('throws without the API key', () => {
     expect(() => createWhatsAppDriver({})).toThrow(ProviderConfigError);
