@@ -48,6 +48,11 @@ export const IN_PROCESS_LISTENER_EVENTS = [
   'farms.plot.created',
   'farms.plot.removed',
   'farms.plot.updated',
+  // Wave AG11: onboarding listener — welcome + essential-consent recording
+  // on registration; privileged role-grant notification on roles_updated
+  // (both also analytics-projected).
+  'identity.user.registered',
+  'identity.user.roles_updated',
   'insurance.payout.paid',
   'insurance.trigger.raised',
   'integration.webhook.received',
