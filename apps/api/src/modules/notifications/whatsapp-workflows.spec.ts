@@ -145,4 +145,118 @@ describe('WhatsApp workflow router', () => {
       expect(turns[1].flow).toMatchObject({ kind: 'listing' });
     });
   });
+
+  describe('wave AG8: STOP/START (Meta policy)', () => {
+    it('emits opt_out on STOP and clears any flow', () => {
+      const turns = run(['1', 'STOP']);
+      expect(turns[1].action).toEqual({ type: 'opt_out' });
+      expect(turns[1].flow).toBeUndefined();
+      expect(turns[1].reply).toContain('stopped');
+    });
+
+    it('emits opt_in on START variants', () => {
+      for (const text of ['START', 'unstop', 'subscribe']) {
+        const [turn] = run([text]);
+        expect(turn.action).toEqual({ type: 'opt_in' });
+      }
+    });
+
+    it('emits opt_out on unsubscribe synonyms', () => {
+      for (const text of ['stopall', 'unsubscribe']) {
+        const [turn] = run([text]);
+        expect(turn.action).toEqual({ type: 'opt_out' });
+      }
+    });
+  });
+
+  describe('wave AG8: market price flow', () => {
+    it('starts with the price_menu action so the service injects commodities', () => {
+      const [turn] = run(['3']);
+      expect(turn.action).toEqual({ type: 'price_menu' });
+      expect(turn.flow).toMatchObject({ kind: 'price', step: 'commodity' });
+    });
+
+    it('validates the numeric commodity pick against the injected list', () => {
+      const flow: WaFlow = { kind: 'price', step: 'commodity', commodities: ['Maize', 'Rice'] };
+      const bad = routeWaMessage(flow, '9');
+      expect(bad.reply).toContain('menu number');
+      expect(bad.flow).toMatchObject({ step: 'commodity' });
+      const good = routeWaMessage(flow, '2');
+      expect(good.action).toEqual({ type: 'price_markets', commodity: 'Rice' });
+      expect(good.flow).toMatchObject({ kind: 'price', step: 'market', commodity: 'Rice' });
+    });
+
+    it('emits price_quote after the market pick', () => {
+      const flow: WaFlow = {
+        kind: 'price',
+        step: 'market',
+        commodity: 'Maize',
+        markets: ['Dawanau', 'Bodija']
+      };
+      const turn = routeWaMessage(flow, '2');
+      expect(turn.action).toEqual({ type: 'price_quote', commodity: 'Maize', market: 'Bodija' });
+      expect(turn.flow).toBeUndefined();
+    });
+
+    it('re-prompts when no choices were injected yet', () => {
+      const flow: WaFlow = { kind: 'price', step: 'commodity' };
+      const turn = routeWaMessage(flow, '1');
+      expect(turn.reply).toContain('menu number');
+      expect(turn.flow).toMatchObject({ step: 'commodity' });
+    });
+  });
+
+  describe('wave AG8: orders, weather, language and pest entries', () => {
+    it('emits orders_status on menu 4', () => {
+      const [turn] = run(['4']);
+      expect(turn.action).toEqual({ type: 'orders_status' });
+      expect(turn.flow).toBeUndefined();
+    });
+
+    it('collects the state then emits weather_now', () => {
+      const turns = run(['5', 'Kano']);
+      expect(turns[0].flow).toMatchObject({ kind: 'weather', step: 'state' });
+      expect(turns[1].action).toEqual({ type: 'weather_now', state: 'Kano' });
+      expect(turns[1].flow).toBeUndefined();
+    });
+
+    it('re-prompts the weather state on a non-letter answer', () => {
+      const turns = run(['5', '42']);
+      expect(turns[1].flow).toMatchObject({ kind: 'weather', step: 'state' });
+      expect(turns[1].action).toBeUndefined();
+    });
+
+    it('emits set_language with the picked code', () => {
+      const turns = run(['0', '4']);
+      expect(turns[0].flow).toMatchObject({ kind: 'language', step: 'pick' });
+      expect(turns[1].action).toEqual({ type: 'set_language', lang: 'ig' });
+      expect(turns[1].flow).toBeUndefined();
+    });
+
+    it('enters the pest flow on 6 and re-prompts on text', () => {
+      const turns = run(['6', 'not a photo']);
+      expect(turns[0].flow).toMatchObject({ kind: 'pest', step: 'await_photo' });
+      expect(turns[1].flow).toMatchObject({ kind: 'pest', step: 'await_photo' });
+      expect(turns[1].reply).toContain('not a photo');
+    });
+  });
+
+  describe('wave AG8: localisation', () => {
+    it('renders the menu in the sender language', () => {
+      const [hausa] = [routeWaMessage(undefined, 'MENU', 'ha')];
+      expect(hausa.reply).toContain('Barka da zuwa');
+      const [pidgin] = [routeWaMessage(undefined, 'MENU', 'pcm')];
+      expect(pidgin.reply).toContain('Answer with number');
+    });
+
+    it('falls back to English for unknown languages', () => {
+      const turn = routeWaMessage(undefined, 'MENU', 'zz');
+      expect(turn.reply).toBe(WA_MENU);
+    });
+
+    it('keeps the listing prompts in the sender language', () => {
+      const turn = routeWaMessage(undefined, '1', 'yo');
+      expect(turn.reply).toContain('Ogbin wo lo n ta');
+    });
+  });
 });
